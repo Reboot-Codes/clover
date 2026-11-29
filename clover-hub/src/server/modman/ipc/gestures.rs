@@ -139,7 +139,7 @@ pub struct GestureCatalogItem {
 /// #### 3. Gestures Catalog
 /// - **Key Expression**: `com/reboot-codes/clover/hub/modman/gestures/all`
 /// - **Query Payload**: Empty
-/// - **Reply Format**: Serialized JSON array of [`GestureSummary`]
+/// - **Reply Format**: Serialized JSON array of `GestureSummary` records
 ///
 /// ### Zenoh Publishers
 /// - **Key Expression**: `com/reboot-codes/clover/hub/modman/gestures/status`

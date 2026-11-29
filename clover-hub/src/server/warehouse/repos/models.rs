@@ -8,7 +8,7 @@
 //!
 //! For example (add after `// ---------- ***RAW*** Manfiest Entry Types Start Here ----------`):
 //!
-//! ```rust
+//! ```ignore
 //! #[derive(Debug, Clone, Serialize, Deserialize)]
 //! pub struct RawContainerSpec {
 //!   #[serde(default)]
@@ -20,7 +20,7 @@
 //!
 //! will become (add after `// ---------- ***COMPILED*** Manfiest Entry Types Start Here ----------`):
 //!
-//! ```rust
+//! ```ignore
 //! #[derive(Debug, Clone, Serialize, Deserialize, ManifestCompile)]
 //! pub struct ContainerSpec {
 //!   #[serde(default)]
@@ -32,7 +32,7 @@
 //!
 //! when the manifest is [compiled](super::impls), e.g.:
 //!
-//! ```rust
+//! ```ignore
 //! ContainerSpec.compile(raw_container_spec, ...);
 //! ```
 //!

@@ -39,9 +39,11 @@ pub async fn run_can2_adoption_handshake(
   module_id: &str,
   expected_rfqdn: &str,
   pin: [u8; 6],
+  pre_configured: bool,
   timeout: Duration,
 ) -> Result<(), anyhow::Error> {
-  let mut adoption = HubAdoptionContext::new(module_id, expected_rfqdn, pin);
+  let mut adoption = HubAdoptionContext::new(module_id, expected_rfqdn, pin)
+    .with_pre_configured(pre_configured);
 
   debug!("Starting CAN 2 adoption handshake for module: {module_id} (expected RFQDN: '{expected_rfqdn}')...");
 

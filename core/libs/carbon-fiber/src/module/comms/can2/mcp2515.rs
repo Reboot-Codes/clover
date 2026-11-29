@@ -82,23 +82,30 @@ impl<'a, SPI: SpiDevice> TxFrameIo for McpTx<'a, SPI> {
 
   fn try_send(&mut self, frame: &Self::Frame) -> Result<(), Self::Error> {
     let mut driver = self.0.borrow_mut();
-    let buf = match driver.find_free_tx_buf() {
-      Ok(b) => b,
-      Err(mcp2515::error::Error::TxBusy) => return Err(CanIoError::WouldBlock),
-      Err(e) => return Err(CanIoError::Driver(e)),
-    };
-
-    if let Err(e) = driver.write_register_addr(&[buf.ctrl()], &[0]) {
-      return Err(CanIoError::Driver(e));
+    // Always use TXB0 in strict FIFO order so multi-frame ISO-TP frames never transmit out of order
+    let status = driver
+      .read_status()
+      .map_err(CanIoError::Driver)?;
+    if status.tx0req() {
+      return Err(CanIoError::WouldBlock);
     }
 
+    let buf = mcp2515::buffer::TxBuf::B0;
     match driver.send_message_via_buffer(buf, frame.clone()) {
-      Ok(()) => Ok(()),
+      Ok(()) => {
+        #[cfg(feature = "defmt")]
+        defmt::info!("McpTx sent CAN frame via buffer successfully!");
+        Ok(())
+      }
       Err(mcp2515::error::Error::TxBusy) | Err(mcp2515::error::Error::TxFailed) => {
         let _ = driver.write_register_addr(&[buf.ctrl()], &[0]);
         Err(CanIoError::WouldBlock)
       }
-      Err(e) => Err(CanIoError::Driver(e)),
+      Err(e) => {
+        #[cfg(feature = "defmt")]
+        defmt::error!("McpTx send_message_via_buffer error: {:?}", defmt::Debug2Format(&e));
+        Err(CanIoError::Driver(e))
+      }
     }
   }
 
@@ -239,18 +246,16 @@ impl<'a, SPI: SpiDevice, INT: McpIntPin> AsyncRxFrameIo for McpRx<'a, SPI, INT> 
   async fn recv(&mut self) -> Result<Self::Frame, Self::Error> {
     loop {
       match self.try_recv() {
-        Ok(frame) => return Ok(frame),
+        Ok(frame) => {
+          #[cfg(feature = "defmt")]
+          defmt::info!("McpRx received frame!");
+          return Ok(frame);
+        }
         Err(CanIoError::WouldBlock) => {
-          if self.int_pin.is_active() {
-            let _ = self
-              .driver
-              .borrow_mut()
-              .write_register(mcp2515::regs::CanIntf::new());
-            #[cfg(feature = "embassy-time")]
-            embassy_time::Timer::after_micros(250).await;
-          } else {
-            self.int_pin.wait_active().await;
-          }
+          #[cfg(feature = "embassy-time")]
+          embassy_time::Timer::after_micros(250).await;
+          #[cfg(not(feature = "embassy-time"))]
+          return Err(CanIoError::WouldBlock);
         }
         Err(e) => return Err(e),
       }
@@ -306,6 +311,17 @@ impl<SPI: SpiDevice, INT: McpIntPin> Mcp2515Driver<SPI, INT> {
       let mut mcp = MCP2515::new(spi);
       let mut delay = embassy_time::Delay;
       mcp.init(&mut delay, settings)?;
+      let _ = mcp.modify_register(
+        mcp2515::regs::Rxb0Ctrl::new()
+          .with_rxm(mcp2515::regs::RecvBufOpMode::FilterOff)
+          .with_bukt(true),
+        mcp2515::regs::Rxb0Ctrl::MASK_RXM | mcp2515::regs::Rxb0Ctrl::MASK_BUKT,
+      );
+      let _ = mcp.modify_register(
+        mcp2515::regs::Rxb1Ctrl::new()
+          .with_rxm(mcp2515::regs::RecvBufOpMode::FilterOff),
+        mcp2515::regs::Rxb1Ctrl::MASK_RXM,
+      );
       mcp
     };
     #[cfg(not(feature = "embassy-time"))]

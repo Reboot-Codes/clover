@@ -1,17 +1,104 @@
-//! # ModMan
+//! # ModMan (Module Manager)
 //!
-//! Short for Module Manager.
+//! ModMan manages hardware [Modules](modules) and their individual [Components](components),
+//! abstracts physical buses via [Proxies](busses), coordinates real-time [Gestures](gestures),
+//! and exposes a unified [Zenoh](https://zenoh.io/) message bus interface for local and remote control.
 //!
-//! Manages [communication](busses) with [Modules](modules) and their [Components](components), as well as managing message generation for [Gestures](gestures).
 //! Primary execution starts at [`modman_main`].
 //!
-//! ## Zenoh Endpoints
+//! ---
 //!
-//! ### Publishers
-//! - `com/reboot-codes/clover/hub/modman/status`: Emits ModMan readiness and shutdown states.
-//!   Implemented by [`modman_main`].
+//! ## Zenoh Message Bus Architecture
 //!
-//! See [`ipc`] for the complete catalog of ModMan queryables (modules, ports, gestures, displays).
+//! All ModMan endpoints are rooted at [`MODULE_EVT_ID`] (`"com/reboot-codes/clover/hub/modman"`).
+//!
+//! ### Key Expressions Catalog
+//!
+//! | Endpoint Key Expression | Role | Payload Format | Description |
+//! | :--- | :--- | :--- | :--- |
+//! | `.../modules/by-id/{module_id}/send` | **Queryable** | Binary Postcard or JSON `BusMessage` | Sends commands to adopted hardware module via bus proxy (e.g. CAN 2.0 ISO-TP, UART). |
+//! | `.../modules/by-id/{module_id}/recv` | **Publisher** | JSON `BusMessage` / `ModuleToComms` | Stream of inbound bus frames and status updates from the module. |
+//! | `.../components/by-id/{comp_id}/alerts` | **Publisher** | JSON `AlertMessage` | Stream of component-level alert events (e.g. sensor readings, trips). |
+//! | `.../modules/all` | **Queryable** | JSON array of `ModuleSummary` | Queries all registered hardware modules and component trees. |
+//! | `.../ports/all` | **Queryable** | JSON object (`PortsSummary`) | Queries live binding status of hardware interfaces (`can0`, serial ports). |
+//! | `.../gestures/update` | **Queryable** | JSON `GestureCommand` (`Begin`/`Pause`/`Resume`/`End`) | Commands gesture animation playback and priority layering. |
+//! | `.../gestures/active` | **Queryable** | JSON array of active gesture names | Queries currently running gesture layers and stack orders. |
+//! | `.../gestures/status` | **Publisher** | JSON `GestureStatus` | Broadcasts gesture lifecycle status transitions. |
+//! | `.../status` | **Publisher** | String (`"started"`, `"stopping"`) | Emits ModMan system readiness states. |
+//!
+//! ---
+//!
+//! ## Module & Component Command Protocol
+//!
+//! Modules on physical buses (like CAN 2.0 with ISO-TP or Serial) communicate using [`carbon_fiber`] message types:
+//!
+//! 1. Build a component target command (e.g., [`carbon_fiber::commands::models::components::GestureTargetCommand`]).
+//! 2. Serialize into binary with [`postcard`].
+//! 3. Wrap into a [`carbon_fiber::comms::models::RawContentMessage`] with nonce/hmac.
+//! 4. Encapsulate inside [`carbon_fiber::comms::models::BusMessage::Content`].
+//! 5. Query `.../modules/by-id/{module_id}/send` with the Postcard-serialized payload.
+//!
+//! ### Example: Direct Component Control
+//!
+//! ```no_run
+//! use carbon_fiber::commands::models::components::{ComponentTarget, GestureTargetCommand};
+//! use carbon_fiber::comms::models::{BusMessage, RawContentMessage};
+//!
+//! # async fn doc_example() -> Result<(), Box<dyn std::error::Error>> {
+//! let session = zenoh::open(zenoh::Config::default()).await?;
+//!
+//! // Build component target: toggle indicator LED on module 'blinkie' (component 0)
+//! let cmd = GestureTargetCommand {
+//!   component_id: 0,
+//!   transition_ms: 0,
+//!   flags: None,
+//!   target: ComponentTarget::IndicatorBinary(true),
+//! };
+//!
+//! let cmd_bytes = postcard::to_allocvec(&cmd)?;
+//! let raw = RawContentMessage {
+//!   nonce: [0u8; 12],
+//!   data: &cmd_bytes,
+//!   hmac: [0u8; 32],
+//! };
+//! let bus_msg = BusMessage::Content(raw);
+//! let payload = postcard::to_allocvec(&bus_msg)?;
+//!
+//! let replies = session
+//!   .get("com/reboot-codes/clover/hub/modman/modules/by-id/blinkie/send")
+//!   .payload(payload)
+//!   .await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ---
+//!
+//! ## Runnable CLI Examples
+//!
+//! Check the `clover-hub/examples/` directory for full runnable command-line utilities:
+//!
+//! * **`send_component_target`**:
+//!   Toggle or set targets on physical hardware components:
+//!   ```bash
+//!   cargo run -p clover-hub --example send_component_target -- blinkie 0 on
+//!   cargo run -p clover-hub --example send_component_target -- blinkie 0 off
+//!   ```
+//!
+//! * **`query_bus_status`**:
+//!   Query registered modules, hardware ports, and gesture stacks:
+//!   ```bash
+//!   cargo run -p clover-hub --example query_bus_status
+//!   ```
+//!
+//! * **`send_gesture_update`**:
+//!   Command playback of gestures:
+//!   ```bash
+//!   cargo run -p clover-hub --example send_gesture_update -- begin blink 10 true
+//!   cargo run -p clover-hub --example send_gesture_update -- pause blink
+//!   cargo run -p clover-hub --example send_gesture_update -- resume blink
+//!   cargo run -p clover-hub --example send_gesture_update -- end blink
+//!   ```
 
 
 pub mod busses;

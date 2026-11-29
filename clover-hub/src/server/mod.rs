@@ -66,7 +66,6 @@ use tracing::{
   Instrument,
 };
 use warehouse::{
-  db::connect_db,
   models::WarehouseStore,
   setup_warehouse,
   warehouse_main,
@@ -126,128 +125,120 @@ pub async fn server_main(
   let warehouse_setup_store = Arc::new(warehouse_store.clone());
   match setup_warehouse(data_dir.clone(), warehouse_setup_store).await {
     Ok(_) => {
-      match connect_db(warehouse_store.clone()).await {
-        Ok(_) => {
-          debug!("initializing Stores...");
-          let renderer_store = RendererStore::new(
-            Some(warehouse_store.config.clone()),
-            mirror_displays,
-          );
-          let modman_store = ModManStore::new(
-            Some(warehouse_store.config.clone()),
-            Some(warehouse_store.repos.clone()),
-          );
-          let inference_engine_store =
-            InferenceEngineStore::new(Some(warehouse_store.config.clone()));
-          let appd_store = AppDStore::new(Some(warehouse_store.config.clone()));
-          let primary_api_key = warehouse_store
-            .clone()
-            .config
-            .clone()
-            .lock()
-            .await
-            .primary_api_key
-            .clone();
-          debug!("Stores initialized!");
+      debug!("initializing Stores...");
+      let renderer_store = RendererStore::new(
+        Some(warehouse_store.config.clone()),
+        mirror_displays,
+      );
+      let modman_store = ModManStore::new(
+        Some(warehouse_store.config.clone()),
+        Some(warehouse_store.repos.clone()),
+      );
+      let inference_engine_store =
+        InferenceEngineStore::new(Some(warehouse_store.config.clone()));
+      let appd_store = AppDStore::new(Some(warehouse_store.config.clone()));
+      let primary_api_key = warehouse_store
+        .clone()
+        .config
+        .clone()
+        .lock()
+        .await
+        .primary_api_key
+        .clone();
+      debug!("Stores initialized!");
 
-          let mut services = Vec::new();
+      let mut services = Vec::new();
 
-          // Start Warehouse
-          debug!("Starting Warehouse...");
-          let warehouse_store_clone = Arc::new(warehouse_store.clone());
-          let warehouse_tokens = (CancellationToken::new(), CancellationToken::new());
-          let warehouse_tokens_clone = warehouse_tokens.clone();
-          let warehouse_handle = tokio::task::spawn(async move {
-            warehouse_main(warehouse_store_clone.clone(), warehouse_tokens_clone, port).await;
-          });
-          services.push(InitializedService {
-            name: "Warehouse",
-            shutdown_trigger: warehouse_tokens.0,
-            shutdown_ack: warehouse_tokens.1,
-          });
+      // Start Warehouse
+      debug!("Starting Warehouse...");
+      let warehouse_store_clone = Arc::new(warehouse_store.clone());
+      let warehouse_tokens = (CancellationToken::new(), CancellationToken::new());
+      let warehouse_tokens_clone = warehouse_tokens.clone();
+      let warehouse_handle = tokio::task::spawn(async move {
+        warehouse_main(warehouse_store_clone.clone(), warehouse_tokens_clone, port).await;
+      });
+      services.push(InitializedService {
+        name: "Warehouse",
+        shutdown_trigger: warehouse_tokens.0,
+        shutdown_ack: warehouse_tokens.1,
+      });
 
-          // Start ModMan
-          debug!("Starting Modman...");
-          let modman_tokens = (CancellationToken::new(), CancellationToken::new());
-          let modman_tokens_clone = modman_tokens.clone();
-          let modman_handle = tokio::task::spawn(async move {
-            modman_main(modman_store, modman_tokens_clone, port).await;
-          });
-          services.push(InitializedService {
-            name: "ModMan",
-            shutdown_trigger: modman_tokens.0,
-            shutdown_ack: modman_tokens.1,
-          });
+      // Start ModMan
+      debug!("Starting Modman...");
+      let modman_tokens = (CancellationToken::new(), CancellationToken::new());
+      let modman_tokens_clone = modman_tokens.clone();
+      let modman_handle = tokio::task::spawn(async move {
+        modman_main(modman_store, modman_tokens_clone, port).await;
+      });
+      services.push(InitializedService {
+        name: "ModMan",
+        shutdown_trigger: modman_tokens.0,
+        shutdown_ack: modman_tokens.1,
+      });
 
-          // Start Renderer
-          debug!("Starting Renderer...");
-          let renderer_tokens = (CancellationToken::new(), CancellationToken::new());
-          let renderer_tokens_clone = renderer_tokens.clone();
-          let renderer_handle = tokio::task::spawn(async move {
-            renderer_main(renderer_store, renderer_tokens_clone, port).await;
-          });
-          services.push(InitializedService {
-            name: "Renderer",
-            shutdown_trigger: renderer_tokens.0,
-            shutdown_ack: renderer_tokens.1,
-          });
+      // Start Renderer
+      debug!("Starting Renderer...");
+      let renderer_tokens = (CancellationToken::new(), CancellationToken::new());
+      let renderer_tokens_clone = renderer_tokens.clone();
+      let renderer_handle = tokio::task::spawn(async move {
+        renderer_main(renderer_store, renderer_tokens_clone, port).await;
+      });
+      services.push(InitializedService {
+        name: "Renderer",
+        shutdown_trigger: renderer_tokens.0,
+        shutdown_ack: renderer_tokens.1,
+      });
 
-          // Start InferenceEngine
-          debug!("Starting Inference Engine...");
-          let inference_engine_tokens = (CancellationToken::new(), CancellationToken::new());
-          let inference_engine_tokens_clone = inference_engine_tokens.clone();
-          let inference_engine_handle = tokio::task::spawn(async move {
-            inference_engine_main(inference_engine_store, inference_engine_tokens_clone, port).await;
-          });
-          services.push(InitializedService {
-            name: "Inference Engine",
-            shutdown_trigger: inference_engine_tokens.0,
-            shutdown_ack: inference_engine_tokens.1,
-          });
+      // Start InferenceEngine
+      debug!("Starting Inference Engine...");
+      let inference_engine_tokens = (CancellationToken::new(), CancellationToken::new());
+      let inference_engine_tokens_clone = inference_engine_tokens.clone();
+      let inference_engine_handle = tokio::task::spawn(async move {
+        inference_engine_main(inference_engine_store, inference_engine_tokens_clone, port).await;
+      });
+      services.push(InitializedService {
+        name: "Inference Engine",
+        shutdown_trigger: inference_engine_tokens.0,
+        shutdown_ack: inference_engine_tokens.1,
+      });
 
-          // Start AppDaemon
-          debug!("Starting AppDaemon...");
-          let appd_tokens = (CancellationToken::new(), CancellationToken::new());
-          let appd_tokens_clone = appd_tokens.clone();
-          let appd_handle = tokio::task::spawn(async move {
-            appd_main(appd_store, appd_tokens_clone, port).await;
-          });
-          services.push(InitializedService {
-            name: "AppDaemon",
-            shutdown_trigger: appd_tokens.0,
-            shutdown_ack: appd_tokens.1,
-          });
+      // Start AppDaemon
+      debug!("Starting AppDaemon...");
+      let appd_tokens = (CancellationToken::new(), CancellationToken::new());
+      let appd_tokens_clone = appd_tokens.clone();
+      let appd_handle = tokio::task::spawn(async move {
+        appd_main(appd_store, appd_tokens_clone, port).await;
+      });
+      services.push(InitializedService {
+        name: "AppDaemon",
+        shutdown_trigger: appd_tokens.0,
+        shutdown_ack: appd_tokens.1,
+      });
 
-          // Start Zenoh Log Publisher concurrent to the server services
-          let log_token = CancellationToken::new();
-          let log_token_clone = log_token.clone();
-          let log_handle = tokio::task::spawn(crate::logging::start_zenoh_log_publisher_for_port(
-            port,
-            log_token_clone,
-          ));
+      // Start Zenoh Log Publisher concurrent to the server services
+      let log_token = CancellationToken::new();
+      let log_token_clone = log_token.clone();
+      let log_handle = tokio::task::spawn(crate::logging::start_zenoh_log_publisher_for_port(
+        port,
+        log_token_clone,
+      ));
 
-          let cleanup_handle = spawn_cleanup_task(cancellation_token, services);
+      let cleanup_handle = spawn_cleanup_task(cancellation_token, services);
 
-          // Wait for cleanup task to finish orchestrating the shutdown of all services
-          let _ = cleanup_handle.await;
+      // Wait for cleanup task to finish orchestrating the shutdown of all services
+      let _ = cleanup_handle.await;
 
-          info!("All service cleanups finished. Cleaning up background tasks...");
-          warehouse_handle.abort();
-          renderer_handle.abort();
-          modman_handle.abort();
-          inference_engine_handle.abort();
-          appd_handle.abort();
+      info!("All service cleanups finished. Cleaning up background tasks...");
+      warehouse_handle.abort();
+      renderer_handle.abort();
+      modman_handle.abort();
+      inference_engine_handle.abort();
+      appd_handle.abort();
 
-          info!("CloverHub Server has exited.");
-          log_token.cancel();
-          let _ = tokio::time::timeout(std::time::Duration::from_secs(1), log_handle).await;
-          server_token.cancel();
-        }
-        Err(e) => {
-          error!("Failed to connect to database: {}", e);
-          server_token.cancel();
-        }
-      }
+      info!("CloverHub Server has exited.");
+      log_token.cancel();
+      let _ = tokio::time::timeout(std::time::Duration::from_secs(1), log_handle).await;
+      server_token.cancel();
     }
     Err(e) => {
       match e {

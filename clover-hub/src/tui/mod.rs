@@ -1,105 +1,105 @@
-use ratatui::{
-  crossterm::event::{
-    self,
-    Event,
-    KeyCode,
-    KeyEvent,
-    KeyEventKind,
-  },
-  prelude::*,
-};
-use std::{
-  io,
-  time::Duration,
-};
-use tokio_util::sync::CancellationToken;
-use tracing::instrument;
-use tui_logger::{
-  TuiLoggerLevelOutput,
-  TuiLoggerSmartWidget,
+pub mod app;
+pub mod client;
+pub mod presets;
+pub mod views;
+
+pub use app::{
+  CloverTuiApp,
+  TuiRunMode,
 };
 
-#[instrument]
+use std::io;
+use tracing::instrument;
+
+#[cfg(unix)]
+pub struct StderrSilencer {
+  saved_fd: i32,
+}
+
+#[cfg(unix)]
+impl StderrSilencer {
+  pub fn silence() -> Option<Self> {
+    unsafe {
+      let saved = libc::dup(2);
+      if saved < 0 {
+        return None;
+      }
+      let dev_null = libc::open(b"/dev/null\0".as_ptr() as *const libc::c_char, libc::O_WRONLY);
+      if dev_null < 0 {
+        libc::close(saved);
+        return None;
+      }
+      libc::dup2(dev_null, 2);
+      libc::close(dev_null);
+      Some(Self { saved_fd: saved })
+    }
+  }
+}
+
+#[cfg(unix)]
+impl Drop for StderrSilencer {
+  fn drop(&mut self) {
+    unsafe {
+      libc::dup2(self.saved_fd, 2);
+      libc::close(self.saved_fd);
+    }
+  }
+}
+
+use std::io::Write;
+
+/// Restores the terminal to its original state, cleanly disabling mouse capture,
+/// restoring alternate screen, disabling raw mode, and showing cursor.
+pub fn restore_terminal() {
+  let mut stdout = std::io::stdout();
+  let _ = ratatui::crossterm::execute!(
+    stdout,
+    ratatui::crossterm::event::DisableMouseCapture,
+    ratatui::crossterm::terminal::LeaveAlternateScreen,
+    ratatui::crossterm::cursor::Show
+  );
+  let _ = ratatui::crossterm::terminal::disable_raw_mode();
+  let _ = stdout.flush();
+  ratatui::restore();
+}
+
+/// RAII guard ensuring terminal is always restored even upon panics or premature returns
+pub struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+  fn drop(&mut self) {
+    restore_terminal();
+  }
+}
+
+#[instrument(skip(run_mode))]
 pub async fn tui_main(
   port: u16,
   host: Option<String>,
-  server_cancellation_token: CancellationToken,
+  run_mode: TuiRunMode,
 ) -> Result<(), io::Error> {
-  let mut app = CloverTUI::new(server_cancellation_token);
-  ratatui::run(move |terminal| app.run(terminal));
-  Ok(())
-}
+  let host_str = host.unwrap_or_else(|| "localhost".to_string());
+  let mut app = CloverTuiApp::new(host_str, port, run_mode);
+  let _ = app.wait_for_connection(std::time::Duration::from_secs(3)).await;
 
-type LazyResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+  #[cfg(unix)]
+  let _stderr_silencer = StderrSilencer::silence();
 
-struct CloverTUI {
-  server_cancellation_token: CancellationToken,
-}
+  let _terminal_guard = TerminalGuard;
+  let mut terminal = ratatui::init();
+  let _ = ratatui::crossterm::execute!(
+    std::io::stdout(),
+    ratatui::crossterm::event::EnableMouseCapture
+  );
+  let _ = std::io::stdout().flush();
 
-impl CloverTUI {
-  fn new(server_cancellation_token: CancellationToken) -> Self {
-    Self {
-      server_cancellation_token,
-    }
-  }
+  let result = app.run(&mut terminal);
 
-  fn run(&mut self, terminal: &mut ratatui::DefaultTerminal) -> LazyResult<()> {
-    while !self.server_cancellation_token.is_cancelled() {
-      terminal.draw(|frame| self.render(frame))?;
-      self.handle_events()?;
-    }
-    Ok(())
-  }
+  restore_terminal();
+  std::mem::forget(_terminal_guard);
 
-  fn render(&mut self, frame: &mut ratatui::Frame) {
-    let area = frame.area();
-    let buf = frame.buffer_mut();
-
-    let [tabs_area, smart_area, help_area] = Layout::vertical([
-      Constraint::Length(3),
-      Constraint::Fill(50),
-      Constraint::Length(3),
-    ])
-    .areas(area);
-
-    TuiLoggerSmartWidget::default()
-      .style_error(Style::default().fg(Color::Red))
-      .style_debug(Style::default().fg(Color::Green))
-      .style_warn(Style::default().fg(Color::Yellow))
-      .style_trace(Style::default().fg(Color::Magenta))
-      .style_info(Style::default().fg(Color::Cyan))
-      .output_separator(':')
-      .output_timestamp(Some("%H:%M:%S".to_string()))
-      .output_level(Some(TuiLoggerLevelOutput::Abbreviated))
-      .output_target(true)
-      .output_file(true)
-      .output_line(true)
-      .render(smart_area, buf);
-
-    Text::from(vec!["Q: Quit".into()])
-      .style(Color::Gray)
-      .centered()
-      .render(help_area, buf);
-  }
-
-  fn handle_events(&mut self) -> LazyResult<()> {
-    if event::poll(Duration::from_millis(30))? {
-      match event::read()? {
-        // it's important to check that the event is a key press event as
-        // crossterm also emits key release and repeat events on Windows.
-        Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
-          self.handle_key_event(key_event)
-        }
-        _ => {}
-      };
-    }
-    Ok(())
-  }
-
-  fn handle_key_event(&mut self, key_event: KeyEvent) {
-    match key_event.code {
-      KeyCode::Char('q') => self.server_cancellation_token.cancel(),
-      _ => {}
-    }
+  match result {
+    Ok(_) => Ok(()),
+    Err(e) => Err(io::Error::new(io::ErrorKind::Other, e.to_string())),
   }
 }

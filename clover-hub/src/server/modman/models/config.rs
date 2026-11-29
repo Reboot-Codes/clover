@@ -76,6 +76,7 @@ impl Default for ModManConfig {
           connection: ModuleConnection::Simulated(
             "com.reboot-codes.clover.debug-display:0".to_string(),
           ),
+          pin: None,
         },
       );
 
@@ -163,6 +164,7 @@ impl Default for ModManConfig {
           connection: ModuleConnection::Simulated(
             "com.reboot-codes.clover.simulated-controls:0".to_string(),
           ),
+          pin: None,
         },
       );
 

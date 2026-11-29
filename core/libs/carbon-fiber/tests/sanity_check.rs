@@ -8,6 +8,7 @@ use carbon_fiber::{
   },
   alerts::{
     models::components::{
+      AlertPayload,
       sensors::{
         AnalogResistorSensor,
         BinarySensor,
@@ -16,7 +17,6 @@ use carbon_fiber::{
         SensorComponent,
         SensorDriver,
       },
-      AlertPayload,
     },
     module::{
       components::AlertComponentPipeline,
@@ -28,6 +28,7 @@ use carbon_fiber::{
   },
   commands::{
     models::components::{
+      ComponentTarget,
       indicators::{
         BinaryIndicator,
         IndicatorComponent,
@@ -37,9 +38,10 @@ use carbon_fiber::{
         MovementTarget,
       },
       speaker::SpeakerComponent,
-      ComponentTarget,
     },
     module::{
+      CommandComponent,
+      CommandComponentBuilder,
       interpolation::{
         CubicInterpolation,
         CustomInterpolation,
@@ -47,13 +49,11 @@ use carbon_fiber::{
         LinearInterpolation,
         SmoothInterpolation,
       },
-      CommandComponent,
-      CommandComponentBuilder,
     },
   },
   module::{
-    comms::can2::CAN2,
     Module,
+    comms::can2::CAN2,
   },
 };
 
@@ -90,10 +90,11 @@ impl embedded_hal::digital::OutputPin for MockPin {
 
 #[test]
 fn test_adoption_handshake() {
-  let module_id = "blinky";
-  let rfqdn = "com.reboot-codes.clover.CORE.blinky";
+  let module_id = "blinkie";
+  let rfqdn = "com.reboot-codes.clover.CORE.blinkie";
 
-  let mut module = ModuleAdoptionContext::new(module_id, rfqdn);
+  let mut module =
+    ModuleAdoptionContext::new(module_id, rfqdn, Some([1, 2, 3, 4, 5, 6]));
   let mut hub = HubAdoptionContext::new(module_id, rfqdn, module.pin);
 
   assert_eq!(module.state, AdoptionState::Initial);
@@ -130,11 +131,11 @@ fn test_module_build_and_dispatch() {
   let pin = MockPin { high: false };
   let mut indicator = IndicatorComponent::new(42, BinaryIndicator::new(pin, false));
 
-  let (comms, mut worker) = Module::new("blinky", "com.reboot-codes.clover.CORE.blinky")
+  let (comms, mut worker) = Module::new("blinkie", "com.reboot-codes.clover.CORE.blinkie", None)
     .add_command_component(&mut indicator)
     .build(CAN2::new(()));
 
-  assert_eq!(comms.adoption.module_id, "blinky");
+  assert_eq!(comms.adoption.module_id, "blinkie");
 
   // Dispatch command to component 42
   let res = worker.dispatch_command(
@@ -159,6 +160,33 @@ fn test_module_build_and_dispatch() {
   // Step worker
   worker.step(50);
   worker.step(60);
+}
+
+#[test]
+fn test_module_pin_handling_and_display() {
+  use std::sync::atomic::{AtomicBool, Ordering};
+  static HANDLER_CALLED: AtomicBool = AtomicBool::new(false);
+
+  static CHANNELS: carbon_fiber::module::comms::ModuleChannels<8, 16> =
+    carbon_fiber::module::comms::ModuleChannels::new();
+
+  let (_comms, mut worker) = Module::new("test", "com.example.test", Some([1, 2, 3, 4, 5, 6]))
+    .handle_pin(|info| async move {
+      assert_eq!(info.pin, [1, 2, 3, 4, 5, 6]);
+      HANDLER_CALLED.store(true, Ordering::SeqCst);
+    })
+    .build_with_channels(CAN2::new(()), &CHANNELS);
+
+  let _ = CHANNELS.to_module.sender().try_send(
+    carbon_fiber::module::comms::CommsToModule::AdoptionStarted {
+      pin: [1, 2, 3, 4, 5, 6],
+      rx_id: 0x7E0,
+      tx_id: 0x7E8,
+    },
+  );
+
+  futures::executor::block_on(worker.step_async(10));
+  assert!(HANDLER_CALLED.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -221,7 +249,13 @@ fn test_sensor_binary() {
 
   // Pin is high, realtime debounce = 0ms
   let alert = sensor.driver.poll_payload(&mut sensor.pipeline, 10);
-  assert_eq!(alert, Some(AlertPayload::DigitalContact { pin_index: 0, active: true }));
+  assert_eq!(
+    alert,
+    Some(AlertPayload::DigitalContact {
+      pin_index: 0,
+      active: true
+    })
+  );
 }
 
 #[test]
@@ -234,7 +268,13 @@ fn test_rotary_encoder_sensor() {
   // Quadrature transition: 00 -> 01 (forward step)
   encoder.pin_b.high = true;
   let payload = encoder.poll_payload(&mut pipeline, 10);
-  assert_eq!(payload, Some(AlertPayload::SpatialTrigger { event_flags: 1, magnitude: 1 }));
+  assert_eq!(
+    payload,
+    Some(AlertPayload::SpatialTrigger {
+      event_flags: 1,
+      magnitude: 1
+    })
+  );
 }
 
 #[test]
@@ -250,7 +290,13 @@ fn test_analog_resistor_sensor() {
   // Trip high limit
   val.set(85);
   let p2 = sensor.poll_payload(&mut pipeline, 10);
-  assert_eq!(p2, Some(AlertPayload::ThresholdCrossed { reading_raw: 85, threshold: 80 }));
+  assert_eq!(
+    p2,
+    Some(AlertPayload::ThresholdCrossed {
+      reading_raw: 85,
+      threshold: 80
+    })
+  );
 }
 
 #[test]
@@ -261,12 +307,24 @@ fn test_capacitive_sensor() {
 
   // No raw proximity, acts as digital contact pin
   let p = cap.poll_payload(&mut pipeline, 10);
-  assert_eq!(p, Some(AlertPayload::DigitalContact { pin_index: 3, active: true }));
+  assert_eq!(
+    p,
+    Some(AlertPayload::DigitalContact {
+      pin_index: 3,
+      active: true
+    })
+  );
 
   // With threshold crossed
   cap.set_proximity(150);
   let p_thresh = cap.poll_payload(&mut pipeline, 10);
-  assert_eq!(p_thresh, Some(AlertPayload::ThresholdCrossed { reading_raw: 150, threshold: 100 }));
+  assert_eq!(
+    p_thresh,
+    Some(AlertPayload::ThresholdCrossed {
+      reading_raw: 150,
+      threshold: 100
+    })
+  );
 }
 
 #[test]
@@ -343,3 +401,98 @@ fn test_movement_with_custom_interpolator() {
   assert_eq!(movement.positions[0], 100);
 }
 
+#[test]
+fn test_adoption_silent_readoption() {
+  use carbon_fiber::adoption::storage::{AdoptionStorage, InMemoryStorage};
+
+  let module_id = "blinkie";
+  let rfqdn = "com.reboot-codes.clover.CORE.blinkie";
+  let saved_pin = [9, 8, 7, 6, 5, 4];
+
+  let mut storage = InMemoryStorage::with_pin(saved_pin);
+  let loaded_pin = storage.load_pin();
+  assert_eq!(loaded_pin, Some(saved_pin));
+
+  let mut module = ModuleAdoptionContext::new_with_saved_pin(module_id, rfqdn, None, loaded_pin);
+  assert_eq!(module.pin, saved_pin);
+  assert!(module.has_stored_pin);
+
+  // Hub knows this module is pre-configured
+  let mut hub = HubAdoptionContext::new(module_id, rfqdn, saved_pin).with_pre_configured(true);
+  assert!(hub.pre_configured);
+
+  let probe = hub.gen_probe();
+  assert!(probe.pre_configured);
+
+  assert!(module.parse_probe(&probe).is_ok());
+  // Pre-configured hub + stored pin on module -> silent re-adoption (suppress display)
+  assert!(!module.should_display_pin());
+
+  // Complete handshake
+  let hello = module.gen_hello();
+  assert!(hub.parse_hello(&hello).is_ok());
+
+  let homi = hub.gen_key_homi();
+  assert!(module.parse_key_homi(&homi).is_ok());
+
+  let himo = module.gen_key_himo();
+  assert!(hub.parse_key_himo(&himo).is_ok());
+
+  let confirm = hub.gen_confirm();
+  assert!(module.parse_confirm(&confirm).is_ok());
+  assert_eq!(module.state, AdoptionState::Confirmed);
+}
+
+#[test]
+fn test_adoption_fresh_pairing_displays_pin() {
+  let module_id = "blinkie";
+  let rfqdn = "com.reboot-codes.clover.CORE.blinkie";
+
+  // Module has no saved pin
+  let mut module = ModuleAdoptionContext::new(module_id, rfqdn, None);
+  assert!(!module.has_stored_pin);
+
+  // Hub is initiating a fresh pairing (pre_configured = false)
+  let hub = HubAdoptionContext::new(module_id, rfqdn, module.pin);
+  let probe = hub.gen_probe();
+  assert!(!probe.pre_configured);
+
+  assert!(module.parse_probe(&probe).is_ok());
+  // Fresh pairing must trigger PIN display
+  assert!(module.should_display_pin());
+}
+
+#[test]
+fn test_flash_adoption_storage_crc_and_payload() {
+  use carbon_fiber::adoption::storage::{
+    AdoptionStorage,
+    FlashAdoptionStorage,
+    FLASH_MAGIC,
+    compute_crc,
+  };
+  use std::sync::Mutex;
+
+  static WRITTEN: Mutex<Option<(u32, [u8; 12])>> = Mutex::new(None);
+
+  fn mock_writer(offset: u32, data: &[u8]) -> Result<(), ()> {
+    let mut buf = [0u8; 12];
+    buf.copy_from_slice(data);
+    *WRITTEN.lock().unwrap() = Some((offset, buf));
+    Ok(())
+  }
+
+  let mut flash_store = FlashAdoptionStorage::rp2350().with_writer(mock_writer);
+  let pin = [1, 2, 3, 4, 5, 6];
+  assert!(flash_store.save_pin(&pin).is_ok());
+
+  let written = WRITTEN.lock().unwrap().take().expect("Should have written to flash");
+  assert_eq!(written.0, FlashAdoptionStorage::RP2350_DEFAULT_OFFSET);
+
+  let payload = written.1;
+  assert_eq!(&payload[0..4], &FLASH_MAGIC);
+  assert_eq!(&payload[4..10], &pin);
+
+  let expected_crc = compute_crc(&pin);
+  let actual_crc = u16::from_le_bytes([payload[10], payload[11]]);
+  assert_eq!(actual_crc, expected_crc);
+}

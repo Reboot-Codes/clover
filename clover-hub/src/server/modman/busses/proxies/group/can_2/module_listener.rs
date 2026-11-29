@@ -176,86 +176,68 @@ pub async fn can_module_tx(
     Ok(queryable) => {
       while !cancellation_token.is_cancelled() {
         if let Ok(query) = queryable.recv_async().await {
-          match query.payload() {
-            Some(query_payload) => match query_payload.try_to_string() {
-              Ok(payload_str) => {
-                match serde_json_lenient::from_str::<BusMessage>(&payload_str.to_owned()) {
-                  Ok(message) => match postcard::to_allocvec(&message) {
-                    Ok(msg_bytes) => {
-                      debug!(
-                        "Dumping everything in the recv buffer so we don't get a memory leak."
+          if let Some(query_payload) = query.payload() {
+            let msg_bytes_res = match postcard::from_bytes::<BusMessage>(&query_payload.to_bytes()) {
+              Ok(_) => Ok(query_payload.to_bytes().to_vec()),
+              Err(_) => match query_payload.try_to_string() {
+                Ok(payload_str) => {
+                  match serde_json_lenient::from_str::<BusMessage>(&payload_str.to_owned()) {
+                    Ok(message) => postcard::to_allocvec(&message)
+                      .map_err(|e| anyhow::anyhow!("Postcard serialization error: {e}")),
+                    Err(e) => Err(anyhow::anyhow!("JSON deserialization error: {e}")),
+                  }
+                }
+                Err(e) => Err(anyhow::anyhow!("Invalid payload: {e}")),
+              },
+            };
+
+            match msg_bytes_res {
+              Ok(msg_bytes) => {
+                debug!("Dumping everything in the recv buffer so we don't get a memory leak.");
+                loop {
+                  match socket
+                    .recv_one(Duration::ZERO, |_meta, _payload| {
+                      Ok(RecvControl::Continue)
+                    })
+                    .await
+                  {
+                    Ok(RecvStatus::DeliveredOne) => continue,
+                    Ok(RecvStatus::TimedOut) => break,
+                    Err(RecvError::BufferTooSmall { needed, got }) => {
+                      error!(
+                        needed,
+                        got, "drain buffer undersized, this is a bug and should be reported!"
                       );
-                      loop {
-                        match socket
-                          .recv_one(Duration::ZERO, |_meta, _payload| {
-                            // just discard whatever showed up
-                            Ok(RecvControl::Continue)
-                          })
-                          .await
-                        {
-                          Ok(RecvStatus::DeliveredOne) => continue,
-                          Ok(RecvStatus::TimedOut) => break,
-                          Err(RecvError::BufferTooSmall { needed, got }) => {
-                            error!(
-                              needed,
-                              got, "drain buffer undersized, this is a bug and should be reported!"
-                            );
-                            break;
-                          }
-                          Err(RecvError::Backend(e)) => {
-                            warn!(?e, "Isotp drain failed, socket likely dead!!");
-                            break;
-                          }
-                        }
-                      }
+                      break;
+                    }
+                    Err(RecvError::Backend(e)) => {
+                      warn!(?e, "Isotp drain failed, socket likely dead!!");
+                      break;
+                    }
+                  }
+                }
 
-                      debug!("Sending CAN 2 message to module: {module_id}...");
-                      match socket
-                        .send_to(0, &msg_bytes, Duration::from_millis(100))
-                        .await
-                      {
-                        Ok(_) => {
-                          debug!("Successfully sent CAN 2 message to module: {module_id}!");
-                          let _ = query.reply(&key_expr, r#"{"status":"sent"}"#).await;
-                        }
-                        Err(err) => {
-                          error!("Unable to send message to CAN 2 socket due to:\n{err:#?}");
-                          let _ = query
-                            .reply(
-                              &key_expr,
-                              &format!(r#"{{"status":"error","message":"{err:?}"}}"#),
-                            )
-                            .await;
-                        }
-                      }
-                    }
-                    Err(err) => {
-                      error!("Could not turn the BusMessage into a valid Postcard byte array, this is a bug and should be reported! Due to:\n{err}");
-                      let _ = query
-                        .reply(
-                          &key_expr,
-                          &format!(r#"{{"status":"error","message":"{err}"}}"#),
-                        )
-                        .await;
-                    }
-                  },
+                debug!("Sending CAN 2 message to module: {module_id}...");
+                match socket
+                  .send_to(0, &msg_bytes, Duration::from_millis(100))
+                  .await
+                {
+                  Ok(_) => {
+                    debug!("Successfully sent CAN 2 message to module: {module_id}!");
+                    let _ = query.reply(&key_expr, r#"{"status":"sent"}"#).await;
+                  }
                   Err(err) => {
-                    // TODO: do we tell the querier that they fucked up?
-                    let querier_str = match query.source_info() {
-                      Some(source_info) => {
-                        format!(" from source: {}", source_info.source_id().zid())
-                      }
-                      None => "".to_string(),
-                    };
-
-                    error!(
-                      "Invalid query payload{querier_str}, due to:\n{err}\nPayload:\n{query_payload:#?}"
-                    );
+                    error!("Unable to send message to CAN 2 socket due to:\n{err:#?}");
+                    let _ = query
+                      .reply(
+                        &key_expr,
+                        &format!(r#"{{"status":"error","message":"{err:?}"}}"#),
+                      )
+                      .await;
                   }
                 }
               }
               Err(err) => {
-                // TODO: do we tell the querier that they fucked up?
                 let querier_str = match query.source_info() {
                   Some(source_info) => {
                     format!(" from source: {}", source_info.source_id().zid())
@@ -264,20 +246,25 @@ pub async fn can_module_tx(
                 };
 
                 error!(
-                  "Query is not string{querier_str}, due to:\n{err}\nPayload:\n{query_payload:#?}"
+                  "Invalid query payload{querier_str}, due to:\n{err}\nPayload:\n{query_payload:#?}"
                 );
+                let _ = query
+                  .reply(
+                    &key_expr,
+                    &format!(r#"{{"status":"error","message":"{err}"}}"#),
+                  )
+                  .await;
               }
-            },
-            None => {
-              let querier_str = match query.source_info() {
-                Some(source_info) => {
-                  format!(" talking to you, {}...", source_info.source_id().zid())
-                }
-                None => "".to_string(),
-              };
-
-              warn!("Empty queries are ignored...{querier_str}");
             }
+          } else {
+            let querier_str = match query.source_info() {
+              Some(source_info) => {
+                format!(" talking to you, {}...", source_info.source_id().zid())
+              }
+              None => "".to_string(),
+            };
+
+            warn!("Empty queries are ignored...{querier_str}");
           }
         }
       }

@@ -9,6 +9,8 @@
 //!   Implemented by [`modules_queryable`].
 //! - `com/reboot-codes/clover/hub/modman/ports/all`: Queries live status of ModMan hardware ports (UART, CAN_2).
 //!   Implemented by [`modules_queryable`].
+//! - `com/reboot-codes/clover/hub/modman/modules/by-id/{module_id}/pin`: Resolves pairing PIN for a module from static config or Warehouse Zenoh storage.
+//!   Implemented by [`modules_queryable`].
 
 use std::sync::Arc;
 use serde::{
@@ -95,6 +97,7 @@ pub async fn modules_queryable(
 ) {
   let modules_key_expr = format!("{MODULE_EVT_ID}/modules/all");
   let ports_key_expr = format!("{MODULE_EVT_ID}/ports/all");
+  let pin_key_expr = format!("{MODULE_EVT_ID}/modules/by-id/*/pin");
 
   let modules_queryable = match session.declare_queryable(&modules_key_expr).await {
     Ok(q) => q,
@@ -112,7 +115,15 @@ pub async fn modules_queryable(
     }
   };
 
-  debug!("Listening for module queries on {modules_key_expr} and {ports_key_expr}!");
+  let pin_queryable = match session.declare_queryable(&pin_key_expr).await {
+    Ok(q) => q,
+    Err(e) => {
+      error!("Failed to declare pin queryable on {pin_key_expr}: {e}");
+      return;
+    }
+  };
+
+  debug!("Listening for module queries on {modules_key_expr}, {ports_key_expr}, and {pin_key_expr}!");
 
   while !cancellation_token.is_cancelled() {
     tokio::select! {
@@ -163,6 +174,43 @@ pub async fn modules_queryable(
           }
           Err(err) => {
             warn!("Error receiving from ports queryable: {err}");
+          }
+        }
+      }
+      recv_result = pin_queryable.recv_async() => {
+        match recv_result {
+          Ok(query) => {
+            let key_str = query.key_expr().as_str().to_string();
+            let prefix = format!("{MODULE_EVT_ID}/modules/by-id/");
+            let suffix = "/pin";
+            if key_str.starts_with(&prefix) && key_str.ends_with(suffix) {
+              let module_id = &key_str[prefix.len()..key_str.len() - suffix.len()];
+              // 1. Check ModMan static modules for static PIN
+              let static_pin = {
+                let cfg = store.config.lock().await;
+                cfg.modman.static_modules.get(module_id).and_then(|m| m.pin.clone())
+              };
+
+              if let Some(pin) = static_pin {
+                let _ = query.reply(&key_str, pin).await;
+              } else {
+                // 2. Fall back to querying Warehouse Zenoh SQLite storage
+                let warehouse_key = format!(
+                  "{}/db/modman/modules/by-id/{module_id}/pin",
+                  crate::server::warehouse::MODULE_EVT_ID
+                );
+                if let Ok(replies) = session.get(&warehouse_key).await {
+                  if let Ok(reply) = replies.recv_async().await {
+                    if let Ok(sample) = reply.result() {
+                      let _ = query.reply(&key_str, sample.payload().to_bytes().to_vec()).await;
+                    }
+                  }
+                }
+              }
+            }
+          }
+          Err(err) => {
+            warn!("Error receiving from pin queryable: {err}");
           }
         }
       }

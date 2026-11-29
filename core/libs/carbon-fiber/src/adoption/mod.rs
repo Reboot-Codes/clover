@@ -59,3 +59,11 @@
 pub mod hub;
 pub mod models;
 pub mod module;
+pub mod storage;
+
+pub use storage::{
+  AdoptionStorage,
+  FlashAdoptionStorage,
+  InMemoryStorage,
+  NoStorage,
+};

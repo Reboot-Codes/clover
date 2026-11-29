@@ -8,9 +8,7 @@ use anyhow::anyhow;
 use embedded_can::Id;
 use linux_socketcan_iso_tp::{
   self,
-  flags,
   IsoTpKernelOptions,
-  IsoTpSocketOptions,
   TokioSocketCanIsoTp,
 };
 use regex::Regex;
@@ -166,13 +164,7 @@ pub async fn setup_listener(
     Ok(raw_rx_id) => match parse_id_str(id_tuple.1) {
       Ok(raw_tx_id) => {
         let rx_options = IsoTpKernelOptions::default();
-        let tx_options = IsoTpKernelOptions {
-          socket: IsoTpSocketOptions {
-            flags: flags::CAN_ISOTP_LISTEN_MODE,
-            ..Default::default()
-          },
-          ..Default::default()
-        };
+        let tx_options = IsoTpKernelOptions::default();
 
         match embedded_can::StandardId::new(raw_rx_id).ok_or(anyhow!(
           "We expect that an RX ID of {}, is valid. Check your config or there's a bug in manifest validation!",
@@ -198,17 +190,69 @@ pub async fn setup_listener(
                       &tx_options,
                     ) {
                       Ok(mut tx_socket) => {
+                        let (pin, pre_configured) = {
+                          let pin_key = format!("{}/modules/by-id/{module_id}/pin", crate::server::modman::MODULE_EVT_ID);
+                          let mut resolved_pin: Option<[u8; 6]> = None;
+                          if let Ok(replies) = ctx.session.get(&pin_key).await {
+                            if let Ok(reply) = replies.recv_async().await {
+                              if let Ok(sample) = reply.result() {
+                                let bytes = sample.payload().to_bytes();
+                                if bytes.len() == 6 {
+                                  let mut p = [0u8; 6];
+                                  p.copy_from_slice(&bytes);
+                                  resolved_pin = Some(p);
+                                } else if let Ok(s) = std::str::from_utf8(&bytes) {
+                                  if s.len() == 6 {
+                                    let mut p = [0u8; 6];
+                                    p.copy_from_slice(s.as_bytes());
+                                    resolved_pin = Some(p);
+                                  }
+                                }
+                              }
+                            }
+                          }
+
+                          if let Some(p) = resolved_pin {
+                            (p, true)
+                          } else {
+                            let cfg_pin = {
+                              let cfg = ctx.store.config.lock().await;
+                              cfg.modman.static_modules.get(&module_id).and_then(|m| m.pin.clone())
+                            };
+                            if let Some(s) = cfg_pin {
+                              if s.len() == 6 {
+                                let mut p = [0u8; 6];
+                                p.copy_from_slice(s.as_bytes());
+                                (p, true)
+                              } else {
+                                ([0u8; 6], false)
+                              }
+                            } else {
+                              ([0u8; 6], false)
+                            }
+                          }
+                        };
+
                         match run_can2_adoption_handshake(
                           &mut rx_socket,
                           &mut tx_socket,
                           &module_id,
                           &expected_rfqdn,
-                          [0u8; 6],
-                          Duration::from_millis(500),
+                          pin,
+                          pre_configured,
+                          Duration::from_millis(1500),
                         )
                         .await
                         {
                           Ok(_) => {
+                            if !pre_configured {
+                              let warehouse_key = format!(
+                                "{}/db/modman/modules/by-id/{module_id}/pin",
+                                crate::server::warehouse::MODULE_EVT_ID
+                              );
+                              let _ = ctx.session.put(&warehouse_key, &pin[..]).await;
+                            }
+
                             info!(
                               "Bound port: {}, for module: {module_id}!",
                               format!("{iface_name}/{}:{}", id_tuple.0, id_tuple.1)

@@ -8,7 +8,7 @@
 //!
 //! - [Cameras](models::components::camera) - Sends changes in video, or a full video stream to the Hub.
 //! - [Microphones](models::components::microphone) - Sends changes in audio level/frequency, or a full audio stream to the Hub.
-//! - [Generic Sensors](models::components::sensor) - Sends generic numerical data back to the Hub.
+//! - [Generic Sensors](models::components::sensors) - Sends generic numerical data back to the Hub.
 //!
 
 pub mod hub;

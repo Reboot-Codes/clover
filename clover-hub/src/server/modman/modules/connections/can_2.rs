@@ -45,7 +45,7 @@ pub async fn setup_can_2_connection(
 
   // Await port binding confirmation or failure from bus_manager
   let start = Instant::now();
-  let timeout = Duration::from_secs(3);
+  let timeout = Duration::from_secs(5);
 
   loop {
     sleep(Duration::from_millis(50)).await;

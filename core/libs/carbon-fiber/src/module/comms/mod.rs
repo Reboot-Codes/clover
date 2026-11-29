@@ -1,6 +1,21 @@
-
-
 pub mod can2;
+
+#[cfg(feature = "defmt")]
+#[allow(unused_imports)]
+use defmt::{
+  debug,
+  error,
+  info,
+  warn,
+};
+#[cfg(all(feature = "std", not(feature = "defmt")))]
+#[allow(unused_imports)]
+use tracing::{
+  debug,
+  error,
+  info,
+  warn,
+};
 
 use core::future::Future;
 use core::pin::Pin;
@@ -34,12 +49,12 @@ use crate::commands::models::components::{
   GestureTargetCommand,
 };
 use crate::module::comms::can2::{
-  Can2Frame,
-  IsoTpReassembler,
   CAN_ID_ALERT_INFO_BASE,
   CAN_ID_CRITICAL_BASE,
   CAN_ID_SELF_TEST,
   CAN_ID_TELEMETRY,
+  Can2Frame,
+  IsoTpReassembler,
 };
 
 pub trait CommsBus {
@@ -104,24 +119,27 @@ impl Future for YieldFuture {
 /// Has zero access to physical components.
 /// Core 1: Owns ONLY Comms/CAN and IPC queues.
 /// Has zero access to physical components.
-pub struct CommsWorker<'a, Bus> {
+pub struct CommsWorker<'a, Bus, S = crate::adoption::storage::NoStorage> {
   pub bus: Bus,
   pub adoption: crate::adoption::module::ModuleAdoptionContext<'a>,
+  pub storage: S,
   pub rx_from_module: Receiver<'static, CriticalSectionRawMutex, ModuleToComms, 16>,
   pub tx_to_module: Sender<'static, CriticalSectionRawMutex, CommsToModule, 8>,
   pub reassembler: IsoTpReassembler<256>,
 }
 
-impl<'a, Bus> CommsWorker<'a, Bus> {
+impl<'a, Bus, S> CommsWorker<'a, Bus, S> {
   pub const fn new(
     bus: Bus,
     adoption: crate::adoption::module::ModuleAdoptionContext<'a>,
+    storage: S,
     rx_from_module: Receiver<'static, CriticalSectionRawMutex, ModuleToComms, 16>,
     tx_to_module: Sender<'static, CriticalSectionRawMutex, CommsToModule, 8>,
   ) -> Self {
     Self {
       bus,
       adoption,
+      storage,
       rx_from_module,
       tx_to_module,
       reassembler: IsoTpReassembler::new(),
@@ -129,7 +147,7 @@ impl<'a, Bus> CommsWorker<'a, Bus> {
   }
 }
 
-impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
+impl<'a, Bus: CommsBus, S: crate::adoption::storage::AdoptionStorage> CommsWorker<'a, Bus, S> {
   pub fn transmit_message(&mut self, msg: ModuleToComms) -> Result<(), Bus::Error> {
     let (can_id, payload_buf, payload_len) = match msg {
       ModuleToComms::Alert(ref alert) => {
@@ -137,6 +155,7 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
           alert.severity,
           AlertSeverity::Critical | AlertSeverity::Fatal
         );
+
         let id = if is_critical {
           CAN_ID_CRITICAL_BASE | ((alert.component_id as u16) & 0x0F)
         } else {
@@ -147,6 +166,7 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
           Ok(slice) => slice.len(),
           Err(_) => 0,
         };
+
         (id, buf, len)
       }
       ModuleToComms::SelfTestResult { .. } => {
@@ -155,6 +175,7 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
           Ok(slice) => slice.len(),
           Err(_) => 0,
         };
+
         (CAN_ID_SELF_TEST, buf, len)
       }
       ModuleToComms::Telemetry { .. } => {
@@ -163,6 +184,7 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
           Ok(slice) => slice.len(),
           Err(_) => 0,
         };
+
         (CAN_ID_TELEMETRY, buf, len)
       }
     };
@@ -183,7 +205,10 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
         let mut sf = [0u8; 8];
         sf[0] = bytes.len() as u8;
         sf[1..1 + bytes.len()].copy_from_slice(bytes);
-        if let Some(f) = Bus::Frame::new(StandardId::new(0x7E8).unwrap_or(StandardId::ZERO), &sf[..1 + bytes.len()]) {
+        if let Some(f) = Bus::Frame::new(
+          StandardId::new(0x7E8).unwrap_or(StandardId::ZERO),
+          &sf[..1 + bytes.len()],
+        ) {
           let _ = bus.send_frame(&f);
         }
       } else {
@@ -202,7 +227,10 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
           let mut cf = [0u8; 8];
           cf[0] = 0x20 | (seq & 0x0F);
           cf[1..1 + chunk].copy_from_slice(&bytes[sent..sent + chunk]);
-          if let Some(f) = Bus::Frame::new(StandardId::new(0x7E8).unwrap_or(StandardId::ZERO), &cf[..1 + chunk]) {
+          if let Some(f) = Bus::Frame::new(
+            StandardId::new(0x7E8).unwrap_or(StandardId::ZERO),
+            &cf[..1 + chunk],
+          ) {
             let _ = bus.send_frame(&f);
           }
           sent += chunk;
@@ -232,35 +260,43 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
               let _ = self.tx_to_module.send(dispatch).await;
             }
           }
-          crate::models::BusMessage::Adoption(adopt) => {
-            match adopt {
-              crate::adoption::models::AdoptionMessage::Probe(probe) => {
-                if self.adoption.parse_probe(&probe).is_ok() {
-                  let hello = self.adoption.gen_hello();
-                  let reply = crate::models::BusMessage::Adoption(
-                    crate::adoption::models::AdoptionMessage::Hello(hello),
-                  );
-                  Self::send_adoption_reply(&mut self.bus, reply);
+          crate::models::BusMessage::Adoption(adopt) => match adopt {
+            crate::adoption::models::AdoptionMessage::Probe(probe) => {
+              if self.adoption.parse_probe(&probe).is_ok() {
+                if self.adoption.should_display_pin() {
+                  let _ = self.tx_to_module.send(CommsToModule::AdoptionStarted {
+                    pin: self.adoption.pin,
+                    rx_id: 0x7E0,
+                    tx_id: 0x7E8,
+                  }).await;
                 }
+                let hello = self.adoption.gen_hello();
+                let reply = crate::models::BusMessage::Adoption(
+                  crate::adoption::models::AdoptionMessage::Hello(hello),
+                );
+                Self::send_adoption_reply(&mut self.bus, reply);
               }
-              crate::adoption::models::AdoptionMessage::KeyHOMI(homi) => {
-                if self.adoption.parse_key_homi(&homi).is_ok() {
-                  let himo = self.adoption.gen_key_himo();
-                  let reply = crate::models::BusMessage::Adoption(
-                    crate::adoption::models::AdoptionMessage::KeyHIMO(himo),
-                  );
-                  Self::send_adoption_reply(&mut self.bus, reply);
-                }
-              }
-              crate::adoption::models::AdoptionMessage::Confirm(confirm) => {
-                let _ = self.adoption.parse_confirm(&confirm);
-              }
-              crate::adoption::models::AdoptionMessage::Abortion(abort) => {
-                self.adoption.state = crate::adoption::models::AdoptionState::Aborted(abort.reason);
-              }
-              _ => {}
             }
-          }
+            crate::adoption::models::AdoptionMessage::KeyHOMI(homi) => {
+              if self.adoption.parse_key_homi(&homi).is_ok() {
+                let himo = self.adoption.gen_key_himo();
+                let reply = crate::models::BusMessage::Adoption(
+                  crate::adoption::models::AdoptionMessage::KeyHIMO(himo),
+                );
+                Self::send_adoption_reply(&mut self.bus, reply);
+              }
+            }
+            crate::adoption::models::AdoptionMessage::Confirm(confirm) => {
+              if self.adoption.parse_confirm(&confirm).is_ok() {
+                let _ = self.storage.save_pin(&self.adoption.pin);
+                let _ = self.tx_to_module.send(CommsToModule::AdoptionConfirmed).await;
+              }
+            }
+            crate::adoption::models::AdoptionMessage::Abortion(abort) => {
+              self.adoption.state = crate::adoption::models::AdoptionState::Aborted(abort.reason);
+            }
+            _ => {}
+          },
         }
       } else if let Ok(cmd) = postcard::from_bytes::<GestureTargetCommand>(payload) {
         let _ = self
@@ -289,6 +325,11 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
   }
 
   pub async fn run(&mut self) {
+    #[cfg(any(feature = "defmt", feature = "std"))]
+    {
+      info!("Starting comms thread!");
+    }
+
     // 1. Wait for adoption before entering operational loop
     self.wait_for_adoption().await;
 
@@ -310,18 +351,27 @@ impl<'a, Bus: CommsBus> CommsWorker<'a, Bus> {
 }
 
 #[cfg(feature = "embassy-time")]
-impl<'a, D: can2::CanDriver> CommsWorker<'a, can2::CAN2<D>> {
+impl<'a, D: can2::CanDriver, S: crate::adoption::storage::AdoptionStorage> CommsWorker<'a, can2::CAN2<D>, S> {
   pub async fn run(&mut self) -> ! {
-    self.bus.run(&mut self.adoption, self.rx_from_module, self.tx_to_module).await
+    #[cfg(feature = "defmt")]
+    defmt::info!("INSIDE CommsWorker::run!");
+    self
+      .bus
+      .run(&mut self.adoption, &mut self.storage, self.rx_from_module, self.tx_to_module)
+      .await
   }
 }
-
-
 
 /// All message types from the Comms thread to the Module thread.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum CommsToModule {
+  AdoptionStarted {
+    pin: [u8; 6],
+    rx_id: u16,
+    tx_id: u16,
+  },
+  AdoptionConfirmed,
   DispatchTarget {
     component_id: u8,
     target: ComponentTarget,

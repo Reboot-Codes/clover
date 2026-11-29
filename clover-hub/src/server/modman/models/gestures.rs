@@ -85,7 +85,7 @@ pub struct GestureStates {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Turns a gesture intensity (-1.0 to 1.0) into a value that the component can understand in accordance with the following formula
-/// ```rust
+/// ```text
 /// let value = (
 ///   (
 ///     (

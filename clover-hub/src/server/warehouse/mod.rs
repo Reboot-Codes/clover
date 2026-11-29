@@ -15,13 +15,17 @@
 //! ### Subscribers
 //! - `com/reboot-codes/clover/hub/warehouse/**`: Ingests configuration updates and repository sync events.
 //!   Implemented by [`ipc::handle_ipc`].
+//!
+//! ### Storage & Queryables
+//! - `com/reboot-codes/clover/hub/warehouse/db/**`: SQLite-backed persistent key-value storage for hub state, app configurations, and module pairing metadata.
+//!   Implemented by [`storage::ZenohStorageService`].
 
 
 pub mod config;
-pub mod db;
 pub mod ipc;
 pub mod models;
 pub mod repos;
+pub mod storage;
 
 use config::models::Config;
 use models::WarehouseStore;
@@ -30,7 +34,6 @@ use repos::{
   download_repo_updates,
   update_repo_dir_structure,
 };
-use sea_orm::Database;
 use simple_error::SimpleError;
 use std::sync::Arc;
 use tokio::fs;
@@ -282,28 +285,20 @@ pub async fn warehouse_main(
           let ipc_session = session.clone();
           let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session));
 
-          // TODO: Move to Zenoh's persistent storage
-          let db_raw = Database::connect(format!(
-            "sqlite://{}?mode=rwc",
-            store.config.lock().await.data_dir.join("/db.sqlite")
-          ))
-          .await;
+          let db_path = store.config.lock().await.data_dir.join("/db.sqlite").to_string();
+          let storage_token = cancellation_tokens.0.clone();
+          let storage_session = session.clone();
+          let storage_handle = match storage::ZenohStorageService::init(&db_path, storage_session).await {
+            Ok(service) => Some(tokio::task::spawn(service.run(storage_token))),
+            Err(e) => {
+              error!("Failed to initialize Warehouse Zenoh storage: {e}");
+              None
+            }
+          };
 
-          let init_store = Arc::new(store.clone());
-          let init_tokens = cancellation_tokens.clone();
           cancellation_tokens
             .0
-            .run_until_cancelled(async move {
-              match db_raw {
-                Ok(db) => {
-                  init_store.config.lock().await.db = Some(Arc::new(db));
-                }
-                Err(e) => {
-                  error!("Failed to access db file, due to:\n{}", e);
-                  init_tokens.0.cancel();
-                }
-              }
-
+            .run_until_cancelled(async {
               status_publisher
                 .put("ready")
                 .await
@@ -317,6 +312,9 @@ pub async fn warehouse_main(
           tokio::select! {
             _ = cleanup_token.cancelled() => {
               ipc_handle.abort();
+              if let Some(h) = storage_handle {
+                h.abort();
+              }
 
               info!("Buttoning up storage...");
               // TODO: Lock db and clean up when done.

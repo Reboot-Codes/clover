@@ -284,6 +284,7 @@ pub async fn init_module(
         components: module.components.clone(),
         registered_by: module.registered_by.clone(),
         connection: module.connection.clone(),
+        pin: module.pin.clone(),
       },
     );
     debug!("Module: {id}, In-memory store updated!");
@@ -487,6 +488,7 @@ pub async fn deinit_module(
         components: module.components.clone(),
         registered_by: module.registered_by.clone(),
         connection: module.connection.clone(),
+        pin: module.pin.clone(),
       },
     );
 

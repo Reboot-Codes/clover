@@ -54,8 +54,24 @@ pub mod platform {
       let mut id = [0u8; 16];
 
       // Read hardware ID (Row 0x0002..0x0005 in OTP memory)
+      const OTP_DATA_BASE: *const u32 = 0x4013_0000 as *const u32;
+      const OTP_DATA_RAW_BASE: *const u32 = 0x4013_4000 as *const u32;
+
+      let read_ecc_word = |row: usize| -> Option<u16> {
+        let raw = unsafe { core::ptr::read_volatile(OTP_DATA_RAW_BASE.add(row)) };
+        if raw == 0xFFFF_FFFF {
+          return None;
+        }
+        let value = unsafe { core::ptr::read_volatile(OTP_DATA_BASE.add(row >> 1)) };
+        if (row & 1) == 0 {
+          Some(value as u16)
+        } else {
+          Some((value >> 16) as u16)
+        }
+      };
+
       for i in 0..4 {
-        if let Ok(word) = rp235x_hal::otp::read_ecc_word(2 + i) {
+        if let Some(word) = read_ecc_word(2 + i) {
           id[i * 2..i * 2 + 2].copy_from_slice(&word.to_le_bytes());
         }
       }

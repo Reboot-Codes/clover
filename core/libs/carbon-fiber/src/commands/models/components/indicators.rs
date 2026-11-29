@@ -1,7 +1,7 @@
 //! # Indicator Command Targets
 //!
 //! Indicators control arbitrary GPIOs and basic sets of Smart LEDs.
-//! For anything more complicated, you probably want a [Display Component](super::display::DisplayComponent) backed by a (SmartLED Matrix)[smart_led_matrix::SmartLedMatrix].
+//! For anything more complicated, you probably want a [Display Component](super::display::DisplayComponent) backed by a SmartLED Matrix.
 //!
 //! When composing the component for a module, pick one of the driver types (or write one that implements [IndicatorDriver]):
 //!

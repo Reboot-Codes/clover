@@ -37,6 +37,58 @@ where
         ));
         self.dirty = true;
       }
+      crate::commands::models::components::ComponentTarget::DisplayPairingInfo {
+        pin,
+        rx_id,
+        tx_id,
+      } => {
+        let black = Dt::Color::from(embedded_graphics::pixelcolor::raw::RawU16::new(0));
+        let white = Dt::Color::from(embedded_graphics::pixelcolor::raw::RawU16::new(0xFFFF));
+        let _ = self.display.clear(black);
+
+        use embedded_graphics::{
+          geometry::Point,
+          mono_font::{
+            ascii::FONT_7X13,
+            MonoTextStyle,
+          },
+          text::Text,
+          Drawable,
+        };
+
+        let text_style = MonoTextStyle::new(&FONT_7X13, white);
+
+        let mut pin_str = [0u8; 20];
+        pin_str[..14].copy_from_slice(b"Pairing Code: ");
+        pin_str[14..20].copy_from_slice(&pin);
+        if let Ok(s) = core::str::from_utf8(&pin_str) {
+          let _ = Text::new(s, Point::new(10, 20), text_style).draw(&mut self.display);
+        }
+
+        let mut can_buf = [0u8; 32];
+        let mut cursor = 0;
+        let prefix = b"RX:0x";
+        can_buf[cursor..cursor + prefix.len()].copy_from_slice(prefix);
+        cursor += prefix.len();
+        for shift in (0..4).rev() {
+          let nibble = ((rx_id >> (shift * 4)) & 0xF) as u8;
+          can_buf[cursor] = if nibble < 10 { b'0' + nibble } else { b'A' + nibble - 10 };
+          cursor += 1;
+        }
+        let mid = b" TX:0x";
+        can_buf[cursor..cursor + mid.len()].copy_from_slice(mid);
+        cursor += mid.len();
+        for shift in (0..4).rev() {
+          let nibble = ((tx_id >> (shift * 4)) & 0xF) as u8;
+          can_buf[cursor] = if nibble < 10 { b'0' + nibble } else { b'A' + nibble - 10 };
+          cursor += 1;
+        }
+        if let Ok(s) = core::str::from_utf8(&can_buf[..cursor]) {
+          let _ = Text::new(s, Point::new(10, 40), text_style).draw(&mut self.display);
+        }
+
+        self.dirty = true;
+      }
       crate::commands::models::components::ComponentTarget::DisplayBlitChunk {
         offset: _,
         x,

@@ -39,12 +39,28 @@ pub struct ModuleAdoptionContext<'a> {
   pub key_share: [u8; 32],
   pub confirmation: [u8; 32],
   pub state: AdoptionState,
+  pub hub_pre_configured: bool,
+  pub has_stored_pin: bool,
 }
 
 impl<'a> ModuleAdoptionContext<'a> {
   /// Initializes the adoption context for the module.
   /// Requires non-empty module ID and RFQDN.
-  pub fn new(module_id: &'a str, module_rfqdn: &'a str) -> Self {
+  pub fn new(
+    module_id: &'a str,
+    module_rfqdn: &'a str,
+    static_pin: Option<[u8; 6]>,
+  ) -> Self {
+    Self::new_with_saved_pin(module_id, module_rfqdn, static_pin, None)
+  }
+
+  /// Initializes the adoption context, incorporating a previously saved PIN from storage if present.
+  pub fn new_with_saved_pin(
+    module_id: &'a str,
+    module_rfqdn: &'a str,
+    static_pin: Option<[u8; 6]>,
+    saved_pin: Option<[u8; 6]>,
+  ) -> Self {
     assert!(!module_id.is_empty(), "module_id must not be empty");
     assert!(!module_rfqdn.is_empty(), "module_rfqdn must not be empty");
 
@@ -56,15 +72,23 @@ impl<'a> ModuleAdoptionContext<'a> {
         &hw.dynamic_entropy,
       )
     };
+
     #[cfg(not(feature = "mcu"))]
     let (pin_val, salt) = (123456u32, [0x5Au8; 16]);
 
-    let mut pin = [0u8; 6];
-    let mut temp = pin_val;
-    for i in (0..6).rev() {
-      pin[i] = b'0' + (temp % 10) as u8;
-      temp /= 10;
-    }
+    let (pin, has_stored_pin) = if let Some(p) = static_pin {
+      (p, true)
+    } else if let Some(p) = saved_pin {
+      (p, true)
+    } else {
+      let mut pin = [0u8; 6];
+      let mut temp = pin_val;
+      for i in (0..6).rev() {
+        pin[i] = b'0' + (temp % 10) as u8;
+        temp /= 10;
+      }
+      (pin, false)
+    };
 
     Self {
       module_id,
@@ -74,7 +98,15 @@ impl<'a> ModuleAdoptionContext<'a> {
       key_share: [0u8; 32],
       confirmation: [0u8; 32],
       state: AdoptionState::Initial,
+      hub_pre_configured: false,
+      has_stored_pin,
     }
+  }
+
+  /// Whether the module should display the pairing PIN during adoption.
+  /// Suppresses display when both the Hub and the Module know the persistent/static PIN.
+  pub fn should_display_pin(&self) -> bool {
+    !(self.hub_pre_configured && self.has_stored_pin)
   }
 
   /// Parses an incoming ProbeMessage from the Hub.
@@ -87,6 +119,7 @@ impl<'a> ModuleAdoptionContext<'a> {
       self.state = AdoptionState::Aborted(AbortionReason::Incompatible);
       return Err(AbortionReason::Incompatible);
     }
+    self.hub_pre_configured = msg.pre_configured;
     self.state = AdoptionState::Probed;
     Ok(())
   }

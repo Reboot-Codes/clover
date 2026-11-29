@@ -45,9 +45,9 @@ pub async fn run_module_self_test(
     hmac: [0u8; 32],
   };
   let bus_msg = BusMessage::Content(raw);
-  let payload_json = serde_json::to_string(&bus_msg)?;
+  let payload_bytes = postcard::to_allocvec(&bus_msg)?;
 
-  match session.get(&key_expr).payload(payload_json).await {
+  match session.get(&key_expr).payload(payload_bytes).await {
     Ok(replies) => {
       match tokio::time::timeout(Duration::from_millis(500), replies.recv_async()).await {
         Ok(Ok(reply)) => match reply.into_result() {

@@ -22,6 +22,9 @@ pub struct Module {
   pub registered_by: String,
   /// How is this module connected to modman?
   pub connection: ModuleConnection,
+  /// Static pairing PIN if configured in ModMan settings.
+  #[serde(default)]
+  pub pin: Option<String>,
 }
 
 impl Module {

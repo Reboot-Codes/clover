@@ -30,6 +30,7 @@ pub struct HubAdoptionContext<'a> {
   pub key_share: [u8; 32],
   pub confirmation: [u8; 32],
   pub state: AdoptionState,
+  pub pre_configured: bool,
 }
 
 impl<'a> HubAdoptionContext<'a> {
@@ -48,7 +49,14 @@ impl<'a> HubAdoptionContext<'a> {
       key_share: [0u8; 32],
       confirmation: [0u8; 32],
       state: AdoptionState::Initial,
+      pre_configured: false,
     }
+  }
+
+  /// Marks whether the module was previously paired, enabling silent re-adoption.
+  pub fn with_pre_configured(mut self, pre_configured: bool) -> Self {
+    self.pre_configured = pre_configured;
+    self
   }
 
   /// Generates the initial ProbeMessage to discover and verify module compatibility.
@@ -56,6 +64,7 @@ impl<'a> HubAdoptionContext<'a> {
     ProbeMessage {
       version: crate::PROTOCOL_VERSION,
       id: self.module_id,
+      pre_configured: self.pre_configured,
     }
   }
 
@@ -107,7 +116,8 @@ impl<'a> HubAdoptionContext<'a> {
   }
 
   /// Generates the ConfirmMessage containing mutual confirmation.
-  pub fn gen_confirm(&self) -> ConfirmMessage<'_> {
+  pub fn gen_confirm(&mut self) -> ConfirmMessage<'_> {
+    self.state = AdoptionState::Confirmed;
     ConfirmMessage {
       module_conf: &self.confirmation,
     }

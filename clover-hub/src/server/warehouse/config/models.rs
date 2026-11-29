@@ -1,13 +1,9 @@
 use os_path::OsPath;
-use sea_orm::DatabaseConnection;
 use serde::{
   Deserialize,
   Serialize,
 };
-use std::{
-  collections::HashMap,
-  sync::Arc,
-};
+use std::collections::HashMap;
 
 use crate::server::modman::models::config::ModManConfig;
 use crate::server::renderer::models::RendererConfig;
@@ -20,9 +16,6 @@ pub struct Config {
   pub repos: HashMap<String, RepoSpec>,
   #[serde(default)]
   pub data_dir: OsPath,
-  // TODO: REMOVE. Use Zenoh storage
-  #[serde(skip)]
-  pub db: Option<Arc<DatabaseConnection>>,
   pub primary_api_key: String,
   /// Default gesture pack to use
   pub default_gesture_pack: String,
@@ -58,7 +51,6 @@ impl Default for Config {
       docker_daemon: "/run/user/1000/podman/podman.sock".to_string(),
       repos,
       data_dir: OsPath::new(),
-      db: None,
       primary_api_key: "CHANGE_ME".to_string(),
       default_gesture_pack: "com.reboot-codes.clover.CORE.default".to_string(),
       modman: Default::default(),

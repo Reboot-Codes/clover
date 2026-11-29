@@ -4,6 +4,23 @@ pub mod driver;
 pub mod mcp2515;
 pub mod runtime;
 
+#[cfg(feature = "defmt")]
+#[allow(unused_imports)]
+use defmt::{
+  debug,
+  error,
+  info,
+  warn,
+};
+#[cfg(all(feature = "std", not(feature = "defmt")))]
+#[allow(unused_imports)]
+use tracing::{
+  debug,
+  error,
+  info,
+  warn,
+};
+
 use embedded_can::{
   Frame,
   Id,
@@ -11,6 +28,7 @@ use embedded_can::{
 };
 
 pub use driver::CanDriver;
+pub use ::mcp2515 as mcp2515_lib;
 pub use mcp2515::{
   CanIoError,
   Mcp2515Driver,
@@ -248,9 +266,10 @@ impl<SPI: embedded_hal::spi::SpiDevice, INT: McpIntPin> CAN2<Mcp2515Driver<SPI, 
 #[cfg(feature = "embassy-time")]
 impl<D: CanDriver> CAN2<D> {
   /// Run the CAN 2.0 engine: waits for adoption, then proxies commands and telemetry.
-  pub async fn run<const RX_SIZE: usize, const TX_SIZE: usize>(
+  pub async fn run<const RX_SIZE: usize, const TX_SIZE: usize, S: crate::adoption::storage::AdoptionStorage>(
     &mut self,
     adoption: &mut crate::adoption::module::ModuleAdoptionContext<'_>,
+    storage: &mut S,
     rx_from_module: embassy_sync::channel::Receiver<
       'static,
       embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
@@ -264,7 +283,12 @@ impl<D: CanDriver> CAN2<D> {
       TX_SIZE,
     >,
   ) -> ! {
+    #[cfg(feature = "defmt")]
+    defmt::error!("Step 1: split driver");
     let (tx, rx) = self.driver.split();
+    #[cfg(feature = "defmt")]
+    defmt::error!("Step 2: rx_buf and config");
+    let mut rx_buf = [0u8; 256];
     let iso_tp_cfg = can_iso_tp::IsoTpConfig {
       tx_id: embedded_can_interface::Id::Standard(
         embedded_can::StandardId::new(self.tx_id).unwrap_or(embedded_can::StandardId::ZERO),
@@ -272,12 +296,12 @@ impl<D: CanDriver> CAN2<D> {
       rx_id: embedded_can_interface::Id::Standard(
         embedded_can::StandardId::new(self.rx_id).unwrap_or(embedded_can::StandardId::ZERO),
       ),
-      tx_addr: ((self.tx_id & 0xFF) as u8).into(),
-      rx_addr: ((self.rx_id & 0xFF) as u8).into(),
+      max_payload_len: rx_buf.len(),
       ..Default::default()
     };
 
-    let mut rx_buf = [0u8; 1024];
+    #[cfg(feature = "defmt")]
+    defmt::error!("Step 3: with_clock");
     let mut node = can_iso_tp::IsoTpAsyncNode::with_clock(
       tx,
       rx,
@@ -286,6 +310,8 @@ impl<D: CanDriver> CAN2<D> {
       &mut rx_buf,
     )
     .expect("Failed to initialize IsoTpAsyncNode");
+    #[cfg(feature = "defmt")]
+    defmt::error!("Step 4: node ready, entering adoption loop!");
 
     let rt = runtime::EmbassyRuntime;
 
@@ -297,8 +323,12 @@ impl<D: CanDriver> CAN2<D> {
       Aborted(crate::adoption::models::AbortionReason),
     }
 
-    // 1. Adoption Handshake Phase
-    while adoption.state != crate::adoption::models::AdoptionState::Confirmed {
+    loop {
+      // 1. Adoption Handshake Phase
+      #[cfg(any(feature = "defmt", feature = "std"))]
+      info!("CAN2 engine initialized. Waiting for adoption probe from hub...");
+
+      while adoption.state != crate::adoption::models::AdoptionState::Confirmed {
       let mut pending = PendingAdoptionReply::None;
 
       let _ = node
@@ -307,20 +337,28 @@ impl<D: CanDriver> CAN2<D> {
             match bus_msg {
               crate::models::BusMessage::Adoption(adopt) => match adopt {
                 crate::adoption::models::AdoptionMessage::Probe(probe) => {
+                  #[cfg(any(feature = "defmt", feature = "std"))]
+                  info!("Received adoption probe from hub! Responding with Hello...");
                   if adoption.parse_probe(&probe).is_ok() {
                     pending = PendingAdoptionReply::SendHello;
                   }
                 }
                 crate::adoption::models::AdoptionMessage::KeyHOMI(homi) => {
+                  #[cfg(any(feature = "defmt", feature = "std"))]
+                  info!("Received KeyHOMI from hub! Responding with KeyHIMO...");
                   if adoption.parse_key_homi(&homi).is_ok() {
                     pending = PendingAdoptionReply::SendKeyHimo;
                   }
                 }
                 crate::adoption::models::AdoptionMessage::Confirm(confirm) => {
+                  #[cfg(any(feature = "defmt", feature = "std"))]
+                  info!("Adoption confirmed by hub! Module is online.");
                   let _ = adoption.parse_confirm(&confirm);
                   pending = PendingAdoptionReply::Confirmed;
                 }
                 crate::adoption::models::AdoptionMessage::Abortion(abort) => {
+                  #[cfg(any(feature = "defmt", feature = "std"))]
+                  warn!("Adoption aborted by hub.");
                   pending = PendingAdoptionReply::Aborted(abort.reason);
                 }
                 _ => {}
@@ -333,27 +371,52 @@ impl<D: CanDriver> CAN2<D> {
 
       match pending {
         PendingAdoptionReply::SendHello => {
+          #[cfg(feature = "defmt")]
+          info!("Sending HelloMessage to hub...");
+          if adoption.should_display_pin() {
+            let _ = tx_to_module
+              .send(crate::module::comms::CommsToModule::AdoptionStarted {
+                pin: adoption.pin,
+                rx_id: self.rx_id,
+                tx_id: self.tx_id,
+              })
+              .await;
+          }
           let hello = adoption.gen_hello();
           let msg = crate::models::BusMessage::Adoption(
             crate::adoption::models::AdoptionMessage::Hello(hello),
           );
           let mut send_buf = [0u8; 256];
           if let Ok(bytes) = postcard::to_slice(&msg, &mut send_buf) {
-            let _ = node
+            #[cfg(feature = "defmt")]
+            info!("Encoded HelloMessage: {} bytes. Calling node.send...", bytes.len());
+            let res = node
               .send(&rt, bytes, core::time::Duration::from_millis(250))
               .await;
+            #[cfg(feature = "defmt")]
+            match res {
+              Ok(()) => info!("node.send HelloMessage succeeded!"),
+              Err(ref _e) => error!("node.send HelloMessage failed!"),
+            }
           }
         }
         PendingAdoptionReply::SendKeyHimo => {
+          #[cfg(feature = "defmt")]
+          info!("Sending KeyHIMOMessage to hub...");
           let himo = adoption.gen_key_himo();
           let msg = crate::models::BusMessage::Adoption(
             crate::adoption::models::AdoptionMessage::KeyHIMO(himo),
           );
           let mut send_buf = [0u8; 256];
           if let Ok(bytes) = postcard::to_slice(&msg, &mut send_buf) {
-            let _ = node
+            let res = node
               .send(&rt, bytes, core::time::Duration::from_millis(250))
               .await;
+            #[cfg(feature = "defmt")]
+            match res {
+              Ok(()) => info!("node.send KeyHIMO succeeded!"),
+              Err(ref _e) => error!("node.send KeyHIMO failed!"),
+            }
           }
         }
         PendingAdoptionReply::Aborted(reason) => {
@@ -363,7 +426,15 @@ impl<D: CanDriver> CAN2<D> {
       }
     }
 
+    let _ = storage.save_pin(&adoption.pin);
+    let _ = tx_to_module
+      .send(crate::module::comms::CommsToModule::AdoptionConfirmed)
+      .await;
+
     // 2. Operational Phase: proxy messages between Core 0 and CloverHub
+    #[cfg(any(feature = "defmt", feature = "std"))]
+    info!("Entering CAN2 operational loop.");
+
     loop {
       // Drain messages from Core 0 and transmit to CloverHub over ISO-TP
       while let Ok(msg) = rx_from_module.try_receive() {
@@ -385,10 +456,16 @@ impl<D: CanDriver> CAN2<D> {
 
       // Receive incoming ISO-TP messages from CloverHub
       let mut dispatch_to_core0: Option<crate::module::comms::CommsToModule> = None;
+      let mut re_adopt = false;
       let _ = node
         .recv(&rt, core::time::Duration::from_millis(20), &mut |payload| {
           if let Ok(bus_msg) = postcard::from_bytes::<crate::models::BusMessage>(payload) {
             match bus_msg {
+              crate::models::BusMessage::Adoption(crate::adoption::models::AdoptionMessage::Probe(_)) => {
+                #[cfg(any(feature = "defmt", feature = "std"))]
+                warn!("Received adoption Probe while in operational loop! Re-entering adoption...");
+                re_adopt = true;
+              }
               crate::models::BusMessage::Content(raw) => {
                 if let Ok(cmd) = postcard::from_bytes::<crate::commands::models::components::GestureTargetCommand>(raw.data) {
                   dispatch_to_core0 = Some(crate::module::comms::CommsToModule::DispatchTarget {
@@ -416,9 +493,15 @@ impl<D: CanDriver> CAN2<D> {
         })
         .await;
 
+      if re_adopt {
+        adoption.state = crate::adoption::models::AdoptionState::Initial;
+        break;
+      }
+
       if let Some(dispatch) = dispatch_to_core0 {
         let _ = tx_to_module.send(dispatch).await;
       }
     }
   }
+}
 }

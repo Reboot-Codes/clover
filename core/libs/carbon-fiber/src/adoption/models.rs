@@ -37,6 +37,9 @@ pub enum AdoptionState {
 pub struct ProbeMessage<'a> {
   pub version: (u8, u8, u8),
   pub id: &'a str,
+  /// Whether the Hub already has an established pairing PIN for this module.
+  /// When `true`, modules with stored pairing state perform silent re-adoption without flashing their PIN.
+  pub pre_configured: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

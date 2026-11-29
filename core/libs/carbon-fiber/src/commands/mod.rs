@@ -6,7 +6,7 @@
 //! ## Components
 //!
 //! - [Indicators](models::components::indicators) - Shows basic status and output.
-//! - [Movement](models::components::modement) - Physically move things around.
+//! - [Movement](models::components::movement) - Physically move things around.
 //! - [Displays](models::components::display) - Show complex output from the Hub's renderer process.
 //! - [Speakers](models::components::speaker) - Outputs either canned audio samples, or audio from the Hub.
 //!

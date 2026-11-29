@@ -90,7 +90,7 @@ os_path = "0.8.0"
 
 # Storage
 serde_json_lenient = { workspace = true }
-sea-orm = { workspace = true }
+sqlx = { workspace = true }
 
 # SystemUI
 bevy = { workspace = true }

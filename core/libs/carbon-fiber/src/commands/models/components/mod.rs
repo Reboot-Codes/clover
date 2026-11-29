@@ -32,6 +32,11 @@ pub struct GestureTargetCommand {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ComponentTarget {
   DisplayClear,
+  DisplayPairingInfo {
+    pin: [u8; 6],
+    rx_id: u16,
+    tx_id: u16,
+  },
   DisplayBlitChunk {
     offset: u16,
     x: u16,
