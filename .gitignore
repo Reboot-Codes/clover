@@ -1,5 +1,7 @@
 target/
 result
+result-*
+clover-docs-builder.tar.gz
 .direnv
 
 # Byte-compiled / optimized / DLL files
@@ -190,3 +192,6 @@ out
 # KiCad & editor local history directories
 .history/
 **/.history/
+
+# Nix Defs
+!nix/lib/
