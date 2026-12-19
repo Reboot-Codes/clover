@@ -62,18 +62,18 @@ pub async fn can_bus_manager(
   let listener_registry: Arc<Mutex<HashMap<String, CancellationToken>>> =
     Arc::new(Mutex::new(HashMap::new()));
 
+  // Matches against strings like: `"can0/0xFFF:0xFFF"`.
+  // This regex does not validate if the specified IDs are within the CAN range though.
+  // That's done later by `embedded_can`.
+  let port_specifier_re =
+    Regex::new(r"^(?<iface>\w+)\/(?<rx_id>0[xX][0-9a-fA-F]{3}):(?<tx_id>0[xX][0-9a-fA-F]{3})$")
+      .unwrap();
+
   debug!("Now listening for requests for bus: {iface_name}...");
 
   while !cancellation_token.is_cancelled() {
     let port_statuses = can_2_port_status_mutex.lock().await;
     let mut port_statuses_snapshot = Vec::new();
-
-    // Matches against strings like: `"can0/0xFFF:0xFFF"`.
-    // This regex does not validate if the specified IDs are within the CAN range though.
-    // That's done later by `embedded_can`.
-    let port_specifier_re =
-      Regex::new(r"^(?<iface>\w+)\/(?<rx_id>0[xX][0-9a-fA-F]{3}):(?<tx_id>0[xX][0-9a-fA-F]{3})$")
-        .unwrap();
 
     // We need to make sure that we're not leaving that mutex locked for too long.
     for port_status in port_statuses.iter() {
@@ -191,7 +191,7 @@ pub async fn setup_listener(
                     ) {
                       Ok(mut tx_socket) => {
                         let (pin, pre_configured) = {
-                          let pin_key = format!("{}/modules/by-id/{module_id}/pin", crate::server::modman::MODULE_EVT_ID);
+                          let pin_key = format!("{}/modules/by-id/{module_id}/pin", ctx.store.evt_id());
                           let mut resolved_pin: Option<[u8; 6]> = None;
                           if let Ok(replies) = ctx.session.get(&pin_key).await {
                             if let Ok(reply) = replies.recv_async().await {
@@ -248,7 +248,7 @@ pub async fn setup_listener(
                             if !pre_configured {
                               let warehouse_key = format!(
                                 "{}/db/modman/modules/by-id/{module_id}/pin",
-                                crate::server::warehouse::MODULE_EVT_ID
+                                ctx.store.warehouse_evt_id()
                               );
                               let _ = ctx.session.put(&warehouse_key, &pin[..]).await;
                             }
@@ -276,8 +276,9 @@ pub async fn setup_listener(
                             let tx_session = ctx.session.clone();
                             let tx_token = listener_token.clone();
                             let tx_id = module_id.clone();
+                            let tx_evt_id = ctx.store.evt_id();
                             tokio::task::spawn(async move {
-                              can_module_tx(tx_session, tx_token, tx_socket, tx_id).await;
+                              can_module_tx(tx_session, tx_token, tx_socket, tx_id, tx_evt_id).await;
                             });
 
                             let blit_session = ctx.session.clone();

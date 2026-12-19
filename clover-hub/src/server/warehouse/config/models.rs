@@ -5,12 +5,25 @@ use serde::{
 };
 use std::collections::HashMap;
 
+pub use carbon_composition::config::{
+  default_core_repo,
+  default_repos,
+  RepoSpec,
+  DEFAULT_CORE_REPO_ID,
+};
+
 use crate::server::modman::models::config::ModManConfig;
 use crate::server::renderer::models::RendererConfig;
 
-/// Clover Base Configuration, generally pulled from `/opt/clover/config.jsonc`.
+/// Clover Base Configuration, generally pulled from `/opt/clover/config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+  /// Stable UUID identifying this Clover instance across one or more host nodes.
+  #[serde(default)]
+  pub instance_id: String,
+  /// Optional human-friendly display name for this Clover instance.
+  #[serde(default)]
+  pub instance_name: Option<String>,
   /// Uses Podman by default.
   pub docker_daemon: String,
   pub repos: HashMap<String, RepoSpec>,
@@ -25,29 +38,13 @@ pub struct Config {
   pub renderer: RendererConfig,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RepoSpec {
-  /// Friendly user-set name. (Can override the repo-name if the user so chooses.)
-  pub name: Option<String>,
-  /// The source for this repo, be it a local directory, or a remote git repository via HTTP(S) or SSH.
-  pub src: String,
-  /// The branch to clone and merge
-  pub branch: String,
-}
-
 impl Default for Config {
   fn default() -> Self {
-    let mut repos = HashMap::new();
-    repos.insert(
-      "com.reboot-codes.clover.core".to_string(),
-      RepoSpec {
-        name: Some("Clover CORE (Unstable)".to_string()),
-        src: "https://git.reboot-codes.com/Reboot-Codes/clover.git".to_string(),
-        branch: "main".to_string(),
-      },
-    );
+    let repos = default_repos();
 
     Config {
+      instance_id: uuid::Uuid::new_v4().to_string(),
+      instance_name: None,
       docker_daemon: "/run/user/1000/podman/podman.sock".to_string(),
       repos,
       data_dir: OsPath::new(),
@@ -70,7 +67,7 @@ mod tests {
       .repos
       .get("com.reboot-codes.clover.core")
       .expect("Default config should contain com.reboot-codes.clover.core");
-    assert_eq!(repo.name.as_deref(), Some("Clover CORE (Unstable)"));
+    assert_eq!(repo.name.as_deref(), Some("C.O.R.E. (Unstable)"));
     assert_eq!(
       repo.src,
       "https://git.reboot-codes.com/Reboot-Codes/clover.git"
@@ -78,4 +75,3 @@ mod tests {
     assert_eq!(repo.branch, "main");
   }
 }
-

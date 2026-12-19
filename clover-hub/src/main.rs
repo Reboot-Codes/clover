@@ -7,9 +7,6 @@
 //! ## [Server](server)
 //! Contains the modular, core logic to run a clover instance. You probably want this.
 //!
-//! ## [TUI](tui)
-//! Terminal User Interface to manage a clover instance over UART/SSH.
-//!
 
 #![recursion_limit = "512"]
 

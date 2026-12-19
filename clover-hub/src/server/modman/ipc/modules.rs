@@ -12,11 +12,11 @@
 //! - `com/reboot-codes/clover/hub/modman/modules/by-id/{module_id}/pin`: Resolves pairing PIN for a module from static config or Warehouse Zenoh storage.
 //!   Implemented by [`modules_queryable`].
 
-use std::sync::Arc;
 use serde::{
   Deserialize,
   Serialize,
 };
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{
   debug,
@@ -25,10 +25,22 @@ use tracing::{
   warn,
 };
 
-use crate::server::modman::{
-  models::store::ModManStore,
-  MODULE_EVT_ID,
+use crate::server::modman::models::{
+  components::CloverComponent,
+  store::ModManStore,
 };
+
+/// Introspection summary for an individual component owned by a module.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ComponentSummary {
+  pub id: String,
+  pub name: String,
+  pub location: String,
+  pub critical: bool,
+  pub internal: bool,
+  pub component_kind: String,
+  pub details_json: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModuleSummary {
@@ -40,6 +52,8 @@ pub struct ModuleSummary {
   pub registered_by: String,
   pub connection_type: String,
   pub components: Vec<(String, bool)>,
+  #[serde(default)]
+  pub component_details: Vec<ComponentSummary>,
 }
 
 /// Zenoh queryable responder that serves registered modules and port statuses.
@@ -90,14 +104,15 @@ pub struct ModuleSummary {
 /// ```
 #[instrument(skip(store, session, cancellation_token))]
 pub async fn modules_queryable(
-
   store: ModManStore,
   session: Arc<zenoh::Session>,
   cancellation_token: CancellationToken,
 ) {
-  let modules_key_expr = format!("{MODULE_EVT_ID}/modules/all");
-  let ports_key_expr = format!("{MODULE_EVT_ID}/ports/all");
-  let pin_key_expr = format!("{MODULE_EVT_ID}/modules/by-id/*/pin");
+  let evt_id = store.evt_id();
+  let warehouse_evt_id = store.warehouse_evt_id();
+  let modules_key_expr = format!("{evt_id}/modules/all");
+  let ports_key_expr = format!("{evt_id}/ports/all");
+  let pin_key_expr = format!("{evt_id}/modules/by-id/*/pin");
 
   let modules_queryable = match session.declare_queryable(&modules_key_expr).await {
     Ok(q) => q,
@@ -123,7 +138,9 @@ pub async fn modules_queryable(
     }
   };
 
-  debug!("Listening for module queries on {modules_key_expr}, {ports_key_expr}, and {pin_key_expr}!");
+  debug!(
+    "Listening for module queries on {modules_key_expr}, {ports_key_expr}, and {pin_key_expr}!"
+  );
 
   while !cancellation_token.is_cancelled() {
     tokio::select! {
@@ -135,17 +152,62 @@ pub async fn modules_queryable(
         match recv_result {
           Ok(query) => {
             let modules = store.modules.lock().await;
+            let components_map = store.components.lock().await;
             let list: Vec<ModuleSummary> = modules
               .iter()
-              .map(|(id, m)| ModuleSummary {
-                id: id.clone(),
-                module_type: m.module_type.clone(),
-                module_name: m.module_name.clone(),
-                custom_name: m.custom_name.clone(),
-                initialized: m.initialized,
-                registered_by: m.registered_by.clone(),
-                connection_type: format!("{:?}", m.connection),
-                components: m.components.clone(),
+              .map(|(id, m)| {
+                let component_details = m
+                  .components
+                  .iter()
+                  .map(|(comp_id, ready)| {
+                    if let Some(arc_comp) = components_map.get(comp_id) {
+                      let (meta, comp) = &**arc_comp;
+                      let component_kind = match comp {
+                        CloverComponent::AudioInputComponent(_) => "AudioInputComponent",
+                        CloverComponent::AudioOutputComponent(_) => "AudioOutputComponent",
+                        CloverComponent::MovementComponent(_) => "MovementComponent",
+                        CloverComponent::SensorComponent(_) => "SensorComponent",
+                        CloverComponent::IndicatorComponent(_) => "IndicatorComponent",
+                        CloverComponent::CameraComponent(_) => "CameraComponent",
+                        CloverComponent::PhysicalDisplayComponent(_) => "PhysicalDisplayComponent",
+                        CloverComponent::VirtualDisplayComponent(_) => "VirtualDisplayComponent",
+                      }
+                      .to_string();
+                      let details_json = serde_json::to_string(comp).unwrap_or_default();
+                      ComponentSummary {
+                        id: comp_id.clone(),
+                        name: meta.name.clone(),
+                        location: meta.location.clone(),
+                        critical: *ready,
+                        internal: meta.internal,
+                        component_kind,
+                        details_json,
+                      }
+                    } else {
+                      ComponentSummary {
+                        id: comp_id.clone(),
+                        name: comp_id.clone(),
+                        location: String::new(),
+                        critical: *ready,
+                        internal: false,
+                        component_kind: "Unknown".to_string(),
+                        details_json: String::new(),
+                      }
+                    }
+                  })
+                  .collect();
+
+                ModuleSummary {
+                  id: id.clone(),
+                  module_type: m.module_type.clone(),
+                  module_name: m.module_name.clone(),
+                  custom_name: m.custom_name.clone(),
+                  initialized: m.initialized,
+                  registered_by: m.registered_by.clone(),
+                  connection_type: format!("{:?}", m.connection),
+                  components: m.components.clone(),
+                  component_details,
+                }
               })
               .collect();
 
@@ -180,11 +242,13 @@ pub async fn modules_queryable(
       recv_result = pin_queryable.recv_async() => {
         match recv_result {
           Ok(query) => {
-            let key_str = query.key_expr().as_str().to_string();
-            let prefix = format!("{MODULE_EVT_ID}/modules/by-id/");
+            let key_str: String = query.key_expr().as_str().to_string();
+            let prefix = format!("{evt_id}/modules/by-id/");
             let suffix = "/pin";
-            if key_str.starts_with(&prefix) && key_str.ends_with(suffix) {
-              let module_id = &key_str[prefix.len()..key_str.len() - suffix.len()];
+            if let Some(module_id) = key_str
+              .strip_prefix(&prefix)
+              .and_then(|s| s.strip_suffix(suffix))
+            {
               // 1. Check ModMan static modules for static PIN
               let static_pin = {
                 let cfg = store.config.lock().await;
@@ -196,8 +260,7 @@ pub async fn modules_queryable(
               } else {
                 // 2. Fall back to querying Warehouse Zenoh SQLite storage
                 let warehouse_key = format!(
-                  "{}/db/modman/modules/by-id/{module_id}/pin",
-                  crate::server::warehouse::MODULE_EVT_ID
+                  "{warehouse_evt_id}/db/modman/modules/by-id/{module_id}/pin"
                 );
                 if let Ok(replies) = session.get(&warehouse_key).await {
                   if let Ok(reply) = replies.recv_async().await {

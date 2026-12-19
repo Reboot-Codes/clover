@@ -20,6 +20,7 @@
 pub mod displays;
 pub mod gestures;
 pub mod modules;
+pub mod system_ui_rules;
 
 
 use tokio_util::sync::CancellationToken;
@@ -30,6 +31,7 @@ use crate::server::modman::{
     displays::display_queryable,
     gestures::gesture_queryable,
     modules::modules_queryable,
+    system_ui_rules::system_ui_rules_task,
   },
   models::store::ModManStore,
 };
@@ -63,5 +65,18 @@ pub async fn handle_ipc(
     modules_queryable(modules_store, modules_session, modules_token).await;
   });
 
-  futures::future::join_all(vec![displays_handle, gestures_handle, modules_handle]).await;
+  let rules_store = store.clone();
+  let rules_session = ipc_session.clone();
+  let rules_token = ipc_token.clone();
+  let rules_handle = tokio::task::spawn(async move {
+    system_ui_rules_task(rules_store, rules_session, rules_token).await;
+  });
+
+  futures::future::join_all(vec![
+    displays_handle,
+    gestures_handle,
+    modules_handle,
+    rules_handle,
+  ])
+  .await;
 }

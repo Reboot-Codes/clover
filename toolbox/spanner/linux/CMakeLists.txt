@@ -112,6 +112,32 @@ install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
 
+# Build and bundle CarbonSteel native library for flutter_rust_bridge.
+if(DEFINED CARBON_STEEL_PREBUILT_SO AND EXISTS "${CARBON_STEEL_PREBUILT_SO}")
+  install(FILES "${CARBON_STEEL_PREBUILT_SO}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+else()
+  set(WORKSPACE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+  if(CMAKE_BUILD_TYPE MATCHES "Debug")
+    set(CARGO_PROFILE_FLAG "")
+    set(CARBON_STEEL_SO "${WORKSPACE_ROOT}/target/debug/libcarbon_steel.so")
+  else()
+    set(CARGO_PROFILE_FLAG "--release")
+    set(CARBON_STEEL_SO "${WORKSPACE_ROOT}/target/release/libcarbon_steel.so")
+  endif()
+
+  add_custom_target(carbon_steel_build ALL
+    COMMAND cargo build -p carbon-steel ${CARGO_PROFILE_FLAG}
+    WORKING_DIRECTORY "${WORKSPACE_ROOT}"
+    COMMENT "Building CarbonSteel Rust library (${CMAKE_BUILD_TYPE})..."
+  )
+  add_dependencies(${BINARY_NAME} carbon_steel_build)
+  install(FILES "${CARBON_STEEL_SO}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")

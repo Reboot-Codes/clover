@@ -14,24 +14,25 @@
 //!
 //! ## Zenoh API Topology
 //!
-//! All services communicate asynchronously over an embedded Zenoh network topology.
+//! All services communicate asynchronously over an embedded Zenoh network topology scoped by `{instance_id}` (persisted in `config.json`). Multiple host nodes may share the same `instance_id`.
 //!
 //! | Service | Key Expression | Type | Payload / Schema |
 //! |---|---|---|---|
-//! | **Logging** | `com/reboot-codes/clover/hub/logs` | Pub | JSON [`crate::logging::CloverLogRecord`] |
-//! | **Warehouse** | `com/reboot-codes/clover/hub/warehouse/status` | Pub | `"started"`, `"stopping"` |
-//! | **ModMan** | `com/reboot-codes/clover/hub/modman/status` | Pub | `"started"`, `"stopping"` |
-//! | | `.../modman/modules/all` | Queryable | JSON `Vec<ModuleSummary>` |
-//! | | `.../modman/ports/all` | Queryable | JSON `{"uart": ..., "can_2": ...}` |
-//! | | `.../modman/components/by-type/video/displays/all` | Queryable | JSON `Vec<(String, AnyDisplayComponent)>` |
-//! | | `.../modman/gestures/all` | Queryable | JSON `Vec<GestureSummary>` |
-//! | | `.../modman/gestures/active` | Queryable | JSON `{"foreground": ..., "background": ..., "states": ...}` |
-//! | | `.../modman/gestures/update` | Queryable | JSON `GestureUpdatePayload` |
-//! | | `.../modman/gestures/status` | Pub | JSON `{"gesture_id": ..., "status": ...}` |
-//! | **Renderer** | `com/reboot-codes/clover/hub/renderer/status` | Pub | `"ready:engine"`, `"started"`, `"ready:incomplete"` |
-//! | | `.../components/by-id/{display_id}/display/frame` | Pub | JSON [`modman::components::video::displays::models::DisplayFrameEnvelope`] |
-//! | **Inference Engine** | `com/reboot-codes/clover/server/inference_engine/status` | Pub | `"ready"`, `"stopping"` |
-//! | **AppDaemon** | `com/reboot-codes/clover/server/appdaemon/status` | Pub | `"started"`, `"stopping"` |
+//! | **Instance Status** | `com/reboot-codes/clover/hub/{instance_id}/status` | Queryable | JSON [`InstanceInfo`] |
+//! | **Logging** | `com/reboot-codes/clover/hub/{instance_id}/logs` | Pub | JSON [`crate::logging::CloverLogRecord`] |
+//! | **Warehouse** | `com/reboot-codes/clover/hub/{instance_id}/warehouse/status` | Pub | `"started"`, `"stopping"` |
+//! | **ModMan** | `com/reboot-codes/clover/hub/{instance_id}/modman/status` | Pub | `"started"`, `"stopping"` |
+//! | | `.../{instance_id}/modman/modules/all` | Queryable | JSON `Vec<ModuleSummary>` |
+//! | | `.../{instance_id}/modman/ports/all` | Queryable | JSON `{"uart": ..., "can_2": ...}` |
+//! | | `.../{instance_id}/modman/components/by-type/video/displays/all` | Queryable | JSON `Vec<(String, AnyDisplayComponent)>` |
+//! | | `.../{instance_id}/modman/gestures/all` | Queryable | JSON `Vec<GestureSummary>` |
+//! | | `.../{instance_id}/modman/gestures/active` | Queryable | JSON `{"foreground": ..., "background": ..., "states": ...}` |
+//! | | `.../{instance_id}/modman/gestures/update` | Queryable | JSON `GestureUpdatePayload` |
+//! | | `.../{instance_id}/modman/gestures/status` | Pub | JSON `{"gesture_id": ..., "status": ...}` |
+//! | **Renderer** | `com/reboot-codes/clover/hub/{instance_id}/renderer/status` | Pub | `"ready:engine"`, `"started"`, `"ready:incomplete"` |
+//! | | `.../{instance_id}/modman/components/by-id/{display_id}/display/frame` | Pub | JSON [`modman::components::video::displays::models::DisplayFrameEnvelope`] |
+//! | **Inference Engine** | `com/reboot-codes/clover/hub/{instance_id}/inference_engine/status` | Pub | `"ready"`, `"stopping"` |
+//! | **AppDaemon** | `com/reboot-codes/clover/hub/{instance_id}/appdaemon/status` | Pub | `"started"`, `"stopping"` |
 
 
 pub mod appd;
@@ -70,6 +71,86 @@ use warehouse::{
   setup_warehouse,
   warehouse_main,
 };
+
+/// Returns the Zenoh root key prefix for a CloverHub instance:
+/// `com/reboot-codes/clover/hub/{instance_id}`.
+pub fn hub_instance_prefix(instance_id: &str) -> String {
+  format!("com/reboot-codes/clover/hub/{instance_id}")
+}
+
+/// Returns the Zenoh key prefix for a specific service on a CloverHub instance:
+/// `com/reboot-codes/clover/hub/{instance_id}/{service}`.
+pub fn service_evt_id(instance_id: &str, service: &str) -> String {
+  format!("com/reboot-codes/clover/hub/{instance_id}/{service}")
+}
+
+/// Discovery metadata returned on `com/reboot-codes/clover/hub/{instance_id}/status`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct InstanceInfo {
+  pub instance_id: String,
+  pub instance_name: Option<String>,
+  pub host_id: String,
+  pub services: Vec<String>,
+  pub version: String,
+}
+
+async fn start_instance_status_queryable(
+  instance_id: String,
+  instance_name: Option<String>,
+  port: u16,
+  cancellation_token: CancellationToken,
+) {
+  let endpoint = format!("tcp/localhost:{port}");
+  let zenoh_config = match crate::utils::configure_zenoh(vec![
+    ("connect/endpoints", &format!("[\"{endpoint}\"]")),
+    ("mode", "\"client\""),
+  ]) {
+    Ok(cfg) => cfg,
+    Err(_) => zenoh::Config::default(),
+  };
+
+  let session = match zenoh::open(zenoh_config).await {
+    Ok(s) => s,
+    Err(e) => {
+      tracing::warn!("Failed to open Zenoh session for instance info queryable: {e}");
+      return;
+    }
+  };
+
+  let host_id = session.zid().to_string();
+  let key_expr = format!("{}/status", hub_instance_prefix(&instance_id));
+  let info_payload = InstanceInfo {
+    instance_id: instance_id.clone(),
+    instance_name,
+    host_id,
+    services: vec![
+      "warehouse".to_string(),
+      "modman".to_string(),
+      "renderer".to_string(),
+      "inference_engine".to_string(),
+      "appdaemon".to_string(),
+    ],
+    version: env!("CARGO_PKG_VERSION").to_string(),
+  };
+
+  let Ok(queryable) = session.declare_queryable(&key_expr).await else {
+    tracing::warn!("Failed to declare instance info queryable on {key_expr}");
+    return;
+  };
+
+  loop {
+    tokio::select! {
+      _ = cancellation_token.cancelled() => break,
+      res = queryable.recv_async() => {
+        if let Ok(query) = res {
+          if let Ok(json) = serde_json::to_string(&info_payload) {
+            let _ = query.reply(&key_expr, json).await;
+          }
+        }
+      }
+    }
+  }
+}
 
 /// Tracks services that are run by the main clover-hub process.
 pub struct InitializedService {
@@ -137,14 +218,14 @@ pub async fn server_main(
       let inference_engine_store =
         InferenceEngineStore::new(Some(warehouse_store.config.clone()));
       let appd_store = AppDStore::new(Some(warehouse_store.config.clone()));
-      let primary_api_key = warehouse_store
-        .clone()
-        .config
-        .clone()
-        .lock()
-        .await
-        .primary_api_key
-        .clone();
+      let (primary_api_key, instance_id, instance_name) = {
+        let cfg = warehouse_store.config.lock().await;
+        (
+          cfg.primary_api_key.clone(),
+          cfg.instance_id.clone(),
+          cfg.instance_name.clone(),
+        )
+      };
       debug!("Stores initialized!");
 
       let mut services = Vec::new();
@@ -220,7 +301,17 @@ pub async fn server_main(
       let log_token_clone = log_token.clone();
       let log_handle = tokio::task::spawn(crate::logging::start_zenoh_log_publisher_for_port(
         port,
+        instance_id.clone(),
         log_token_clone,
+      ));
+
+      // Start Instance Discovery Status Queryable
+      let status_token = CancellationToken::new();
+      let status_handle = tokio::task::spawn(start_instance_status_queryable(
+        instance_id.clone(),
+        instance_name.clone(),
+        port,
+        status_token.clone(),
       ));
 
       let cleanup_handle = spawn_cleanup_task(cancellation_token, services);
@@ -237,7 +328,9 @@ pub async fn server_main(
 
       info!("CloverHub Server has exited.");
       log_token.cancel();
+      status_token.cancel();
       let _ = tokio::time::timeout(std::time::Duration::from_secs(1), log_handle).await;
+      let _ = tokio::time::timeout(std::time::Duration::from_secs(1), status_handle).await;
       server_token.cancel();
     }
     Err(e) => {

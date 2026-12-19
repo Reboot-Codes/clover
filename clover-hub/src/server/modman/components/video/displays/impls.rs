@@ -6,7 +6,6 @@ use crate::server::modman::{
   components::models::CloverComponentTrait,
   models::store::ModManStore,
 };
-use crate::server::renderer::MODULE_EVT_ID as RENDERER_EVT_ID;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{
@@ -19,8 +18,12 @@ use zenoh_ext::{
   RecoveryConfig,
 };
 
-async fn wait_for_renderer(session: &zenoh::Session, component_id: &str) -> Result<(), anyhow::Error> {
-  let status_topic = format!("{RENDERER_EVT_ID}/status");
+async fn wait_for_renderer(
+  session: &zenoh::Session,
+  renderer_evt_id: &str,
+  component_id: &str,
+) -> Result<(), anyhow::Error> {
+  let status_topic = format!("{renderer_evt_id}/status");
   debug!("Display component {component_id} waiting for renderer on {status_topic}...");
 
   // First check if renderer status is already published/cached
@@ -72,13 +75,13 @@ async fn wait_for_renderer(session: &zenoh::Session, component_id: &str) -> Resu
 impl CloverComponentTrait for PhysicalDisplayComponent {
   async fn init(
     &mut self,
-    _store: Arc<ModManStore>,
+    store: Arc<ModManStore>,
     _module_id: &str,
     component_id: &str,
     session: Arc<zenoh::Session>,
   ) -> Result<(), anyhow::Error> {
     info!("Initializing PhysicalDisplayComponent {component_id}...");
-    wait_for_renderer(&session, component_id).await?;
+    wait_for_renderer(&session, &store.renderer_evt_id(), component_id).await?;
     debug!("PhysicalDisplayComponent {component_id} initialized successfully.");
     Ok(())
   }
@@ -98,13 +101,13 @@ impl CloverComponentTrait for PhysicalDisplayComponent {
 impl CloverComponentTrait for VirtualDisplayComponent {
   async fn init(
     &mut self,
-    _store: Arc<ModManStore>,
+    store: Arc<ModManStore>,
     _module_id: &str,
     component_id: &str,
     session: Arc<zenoh::Session>,
   ) -> Result<(), anyhow::Error> {
     info!("Initializing VirtualDisplayComponent {component_id}...");
-    wait_for_renderer(&session, component_id).await?;
+    wait_for_renderer(&session, &store.renderer_evt_id(), component_id).await?;
     debug!("VirtualDisplayComponent {component_id} initialized successfully.");
     Ok(())
   }

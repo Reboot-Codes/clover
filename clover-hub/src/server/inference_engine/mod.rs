@@ -37,7 +37,7 @@ use crate::{
 
 use super::warehouse::config::models::Config;
 
-pub const MODULE_EVT_ID: &str = "com/reboot-codes/clover/hub/inference_engine";
+pub const SERVICE_NAME: &str = "inference_engine";
 
 #[derive(Debug, Clone)]
 pub struct InferenceEngineStore {
@@ -60,7 +60,7 @@ impl InferenceEngineStore {
 /// Connects to Zenoh, initializes ONNX / Candle model runtime environments, and handles inference tasks.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/server/inference_engine/status`
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/inference_engine/status`
 /// - **Payload Format**: String status tokens (`"ready"`, `"stopping"`)
 ///
 /// #### Payload Example
@@ -75,6 +75,9 @@ pub async fn inference_engine_main(
   port: u16,
 ) {
   info!("Starting Inference Engine...");
+
+  let instance_id = inference_engine_store.config.lock().await.instance_id.clone();
+  let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
 
   let endpoint = format!("[\"tcp/localhost:{port}\"]");
   let config_ret = configure_zenoh(vec![
@@ -96,7 +99,7 @@ pub async fn inference_engine_main(
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
-            .declare_publisher(format!("{MODULE_EVT_ID}/status"))
+            .declare_publisher(format!("{evt_id}/status"))
             .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();

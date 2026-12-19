@@ -61,8 +61,14 @@ pub enum AnyDisplayComponent {
 /// IPC bridge and resource sharing state between the Tokio async runtime and the Bevy ECS world.
 #[derive(Resource)]
 pub struct SystemUIIPC {
+  /// Stable UUID of the CloverHub instance.
+  pub instance_id: String,
   /// Receiver channel delivering graceful shutdown requests to Bevy.
   pub exit_channel: RecvSync<bevy::prelude::AppExit>,
+  /// Receiver channel delivering SystemUI navigation/focus events from Zenoh IPC.
+  pub input_channel: RecvSync<crate::server::renderer::models::SystemUiInputEvent>,
+  /// Inactivity timeout after which SystemUI automatically unfocuses.
+  pub focus_timeout: std::time::Duration,
   /// Optional Winit event loop proxy to wake up Bevy when shutting down.
   pub event_loop_proxy: Arc<Mutex<Option<bevy::winit::EventLoopProxy<bevy::winit::WakeUp>>>>,
   /// Queue of newly discovered or registered display components awaiting ECS initialization.
@@ -87,6 +93,91 @@ pub fn capture_event_loop_proxy(
   }
 }
 
+/// Bevy ECS resource tracking the current SystemUI focus state, inactivity timer,
+/// and recent input events.
+#[derive(Resource, Default, Debug)]
+pub struct SystemUiInputState {
+  /// Whether SystemUI currently holds interactive focus.
+  pub focused: bool,
+  /// Most recently processed SystemUI action, if any.
+  pub last_action: Option<crate::server::renderer::models::SystemUiAction>,
+  /// Instant of the last active SystemUI input (used for inactivity unfocus).
+  pub last_input_at: Option<std::time::Instant>,
+}
+
+fn publish_focus_state(ipc: &SystemUIIPC, focused: bool) {
+  let key = format!(
+    "com/reboot-codes/clover/hub/{}/renderer/system-ui/focus",
+    ipc.instance_id
+  );
+  let payload = serde_json::json!({ "focused": focused }).to_string();
+  let session = ipc.zenoh_session.clone();
+  ipc.tokio_handle.spawn(async move {
+    let _ = session.put(&key, payload).await;
+  });
+}
+
+/// Bevy ECS system that drains [`SystemUIIPC::input_channel`], updates [`SystemUiInputState`],
+/// and enforces [`SystemUIIPC::focus_timeout`] inactivity unfocusing.
+pub fn process_system_ui_input(
+  ipc: Res<SystemUIIPC>,
+  mut state: ResMut<SystemUiInputState>,
+) {
+  use crate::server::renderer::models::SystemUiAction;
+
+  let prev_focused = state.focused;
+  let now = std::time::Instant::now();
+
+  while let Ok(event) = ipc.input_channel.0.try_recv() {
+    if let Some(explicit_focus) = event.focus {
+      state.focused = explicit_focus;
+      state.last_input_at = if explicit_focus { Some(now) } else { None };
+      tracing::info!("SystemUI focus explicitly set: focused={}", state.focused);
+      continue;
+    }
+
+    if !event.pressed {
+      continue;
+    }
+
+    state.last_action = Some(event.action);
+    if event.action == SystemUiAction::FocusToggle {
+      state.focused = !state.focused;
+      state.last_input_at = if state.focused { Some(now) } else { None };
+      tracing::info!("SystemUI focus toggled: focused={}", state.focused);
+    } else {
+      if event.auto_focus && !state.focused {
+        state.focused = true;
+      }
+      if state.focused {
+        state.last_input_at = Some(now);
+      }
+      tracing::info!(
+        "SystemUI input action: {:?} (focused={})",
+        event.action,
+        state.focused
+      );
+    }
+  }
+
+  if state.focused {
+    if let Some(last) = state.last_input_at {
+      if !ipc.focus_timeout.is_zero() && now.duration_since(last) >= ipc.focus_timeout {
+        state.focused = false;
+        state.last_input_at = None;
+        tracing::info!(
+          "SystemUI focus automatically released after {:?} of inactivity",
+          ipc.focus_timeout
+        );
+      }
+    }
+  }
+
+  if state.focused != prev_focused {
+    publish_focus_state(&ipc, state.focused);
+  }
+}
+
 /// Bevy ECS system that monitors [`SystemUIIPC::exit_channel`] and initiates app exit when triggered.
 pub fn shutdown_system(
   ipc: Res<SystemUIIPC>,
@@ -105,6 +196,7 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
   let mut app = App::new();
 
   app
+    .init_resource::<SystemUiInputState>()
     .insert_resource(custom_bevy_ipc)
     .add_plugins(SensorFusion)
     .add_systems(
@@ -112,6 +204,7 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
       (
         systems::displays::display_registrar,
         systems::displays::trigger_display_readbacks,
+        process_system_ui_input,
         capture_event_loop_proxy,
         shutdown_system,
       ),

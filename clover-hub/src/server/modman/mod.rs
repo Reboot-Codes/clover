@@ -10,7 +10,7 @@
 //!
 //! ## Zenoh Message Bus Architecture
 //!
-//! All ModMan endpoints are rooted at [`MODULE_EVT_ID`] (`"com/reboot-codes/clover/hub/modman"`).
+//! All ModMan endpoints are rooted at `com/reboot-codes/clover/hub/{instance_id}/modman` (via [`ModManStore::evt_id`](models::store::ModManStore::evt_id)).
 //!
 //! ### Key Expressions Catalog
 //!
@@ -140,12 +140,12 @@ use crate::{
   utils::configure_zenoh,
 };
 
-pub const MODULE_EVT_ID: &str = "com/reboot-codes/clover/hub/modman";
+pub const SERVICE_NAME: &str = "modman";
 
 /// Begin the ModMan threads and sub-processes to ensure module/component communications.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/hub/modman/status`
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/modman/status`
 /// - **Payload Format**: String status tokens (`"started"`, `"stopping"`)
 ///
 /// #### Payload Example
@@ -160,6 +160,7 @@ pub async fn modman_main(
   port: u16,
 ) {
   info!("Starting ModMan...");
+  let evt_id = store.evt_id();
 
   let endpoint = format!("[\"tcp/localhost:{port}\"]");
   let config_ret = configure_zenoh(vec![
@@ -181,7 +182,7 @@ pub async fn modman_main(
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
-            .declare_publisher(format!("{MODULE_EVT_ID}/status"))
+            .declare_publisher(format!("{evt_id}/status"))
             .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();

@@ -5,7 +5,6 @@
 
 pub mod logging;
 pub mod server;
-pub mod tui;
 pub mod utils;
 
 use clap::{
@@ -18,20 +17,20 @@ use log::{
 };
 use std::ffi::OsString;
 use std::num::ParseIntError;
-use std::process::exit;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 use crate::logging::setup_logging;
 use crate::server::server_main;
-use crate::tui::tui_main;
 
 pub struct Empty {}
 
-pub const DEFAULT_PORT_STR: &str = "6698";
-pub const DEFAULT_PORT: u16 = 6698;
+pub const DEFAULT_PORT_STR: &str = "6699";
+pub const DEFAULT_PORT: u16 = 6699;
+
+#[cfg(feature = "dhat-heap")]
+pub static PROFILER: std::sync::Mutex<Option<dhat::Profiler>> = std::sync::Mutex::new(None);
 
 pub fn cli() -> Command {
   Command::new("clover")
@@ -43,26 +42,8 @@ pub fn cli() -> Command {
       Command::new("run")
         .args_conflicts_with_subcommands(true)
         .flatten_help(true)
-        .args(aio_args())
-        .subcommand(Command::new("aio").args(aio_args()))
-        .subcommand(
-          Command::new("server")
-            .arg(data_dir_arg())
-            .arg(port_arg())
-            .arg(mirror_displays_arg()),
-        )
-        .subcommand(
-          Command::new("tui")
-            .arg(
-              Arg::new("host")
-                .short('H')
-                .long("host")
-                .required(false)
-                .default_value("localhost")
-                .help("The host to connect to other than `localhost`"),
-            )
-            .arg(port_arg()),
-        ),
+        .args(server_args())
+        .subcommand(Command::new("server").args(server_args())),
     )
 }
 
@@ -95,7 +76,7 @@ pub fn mirror_displays_arg() -> Arg {
     .help("Mirror proxied displays on desktop preview windows")
 }
 
-pub fn aio_args() -> Vec<Arg> {
+pub fn server_args() -> Vec<Arg> {
   vec![data_dir_arg(), port_arg(), mirror_displays_arg()]
 }
 
@@ -112,6 +93,20 @@ pub fn unwrap_port_arg(arg: Result<u16, ParseIntError>) -> u16 {
   }
 }
 
+#[cfg(feature = "dhat-heap")]
+pub fn flush_dhat_profiler() {
+  std::thread::spawn(|| {
+    log::info!("Taking DHAT profiler on dedicated OS thread...");
+    if let Ok(mut guard) = PROFILER.lock() {
+      if let Some(profiler) = guard.take() {
+        log::info!("Dropping profiler (writing dhat-heap.json)...");
+        drop(profiler);
+        log::info!("dhat-heap.json successfully written!");
+      }
+    }
+  });
+}
+
 pub fn get_signal_handle(
   big_boy_token: CancellationToken,
   cancellation_token: CancellationToken,
@@ -119,34 +114,38 @@ pub fn get_signal_handle(
 ) -> tokio::task::JoinHandle<()> {
   tokio::task::spawn(async move {
     tokio::select! {
-      _ = wait_for_signal_impl(server_token.clone()) => {
-        info!("Shutting down...");
-
-        cancellation_token.cancel();
-        let mut token_long = Default::default();
-
-        tokio::select! {
-          _ = wait_for_signal_impl(None) => {
-            warn!("Forcibly exiting!");
-            big_boy_token.cancel();
-          },
-          _ = cancellation_token.cancelled() => {}
-          _ = async {
-            match server_token {
-              Some(token) => {
-                token_long = token;
-                token_long.cancelled().await;
-              },
-              None => {
-                let mut interval = time::interval(Duration::from_millis(10));
-                loop {
-                  interval.tick().await;
-                }
-              }
-            }
-          } => {}
+        _ = cancellation_token.cancelled() => {
+            log::debug!("Cancellation token cancelled, signal handle exiting.");
         }
-      }
+        _ = wait_for_signal_impl(None) => {
+            info!("Shutting down...");
+
+            // Signal all services to start shutting down
+            cancellation_token.cancel();
+
+            // Now wait for server_token to confirm graceful cleanup finished,
+            // OR a second ^C, OR a hard 45s timeout.
+            tokio::select! {
+                _ = wait_for_signal_impl(None) => {
+                    warn!("Second interrupt received! Forcibly exiting!");
+                    big_boy_token.cancel();
+                },
+                _ = tokio::time::sleep(Duration::from_secs(45)) => {
+                    warn!("Shutdown timed out after 45s. Forcibly exiting!");
+                    big_boy_token.cancel();
+                },
+                _ = async {
+                    if let Some(token) = server_token {
+                        token.cancelled().await;
+                    } else {
+                        // If no server token, just wait to be killed
+                        std::future::pending::<()>().await;
+                    }
+                } => {
+                    info!("Server confirmed all services cleanly stopped.");
+                }
+            }
+        }
     }
   })
 }
@@ -212,67 +211,10 @@ pub async fn run(big_boy_token: CancellationToken) {
   let matches = Box::leak(Box::new(cli().get_matches()));
   let subcommand = matches.subcommand();
 
-  let aio_shutdown_token = big_boy_token.clone();
   match subcommand {
     Some(("run", sub_matches)) => {
-      let run_command = sub_matches.subcommand().unwrap_or(("aio", sub_matches));
+      let run_command = sub_matches.subcommand().unwrap_or(("server", sub_matches));
       match run_command {
-        ("aio", sub_matches) => {
-          let logging_provider = setup_logging(false);
-
-          info!("Starting CloverHub!");
-          let cancellation_token = CancellationToken::new();
-          let from_server_token = CancellationToken::new();
-          let server_cancellation_token_clone = from_server_token.clone();
-          let data_dir = sub_matches
-            .get_one::<String>("data_dir")
-            .expect("Default set in Clap.");
-          let port = unwrap_port_arg(
-            sub_matches
-              .get_one::<String>("port")
-              .expect("Default set in Clap.")
-              .parse::<u16>(),
-          );
-
-          let mirror_displays = sub_matches.get_flag("mirror_displays");
-
-          info!("Running Backend Server and Terminal UI (All-In-One)...");
-
-          let server_port = Arc::new(port);
-          let server_token = cancellation_token.clone();
-          let server_handle = tokio::task::spawn(async move {
-            server_main(
-              data_dir,
-              *server_port.to_owned(),
-              mirror_displays,
-              server_token,
-              from_server_token,
-            )
-            .await;
-          });
-
-          let tui_port = Arc::new(port);
-          let tui_handle = tokio::task::spawn(async move {
-            let _ = tui_main(
-              *tui_port.to_owned(),
-              Ok::<String, ()>("localhost".to_string()).ok(),
-              aio_shutdown_token,
-            )
-            .await;
-          });
-
-          let signal_handle = get_signal_handle(
-            big_boy_token.clone(),
-            cancellation_token,
-            Some(server_cancellation_token_clone),
-          );
-
-          tokio::select! {_ = futures::future::join_all(vec![signal_handle, tui_handle, server_handle]) => {
-            info!("Exiting...");
-            let _ = logging_provider.shutdown();
-            exit(0);
-          }}
-        }
         ("server", sub_matches) => {
           let logging_provider = setup_logging(true);
 
@@ -310,46 +252,29 @@ pub async fn run(big_boy_token: CancellationToken) {
             Some(server_cancellation_token_clone),
           );
 
-          tokio::select! {_ = futures::future::join_all(vec![signal_handle, server_handle]) => {
-            info!("Exiting...");
-            let _ = logging_provider.shutdown();
-            exit(0);
-          }}
-        }
-        ("tui", sub_matches) => {
-          let logging_provider = setup_logging(false);
+          tokio::select! {
+            _ = server_handle => {
+              info!("Server completed exit.");
+            }
+            _ = signal_handle => {}
+          }
 
-          info!("Starting CloverHub!");
-          let cancellation_token = CancellationToken::new();
-          let host = sub_matches
-            .get_one::<String>("host")
-            .expect("Default set in Clap.");
-          let port = unwrap_port_arg(
-            sub_matches
-              .get_one::<String>("port")
-              .expect("Default set in Clap.")
-              .parse::<u16>(),
-          );
+          info!("Exiting...");
+          let _ = logging_provider.shutdown();
 
-          info!("Running Terminal UI...");
-          let tui_host = Arc::new(host);
-          let tui_handle = tokio::task::spawn(async move {
-            tui_main(
-              port,
-              Ok::<String, ()>((*tui_host.to_owned()).to_string()).ok(),
-              aio_shutdown_token,
-            )
-            .await
-            .err();
-          });
+          // FLUSH DHAT BEFORE EXIT(0), OR JUST RETURN NATURALLY:
+          #[cfg(feature = "dhat-heap")]
+          {
+            if let Ok(mut guard) = PROFILER.lock() {
+              if let Some(profiler) = guard.take() {
+                log::info!("Dropping profiler (writing dhat-heap.json)...");
+                drop(profiler);
+                log::info!("dhat-heap.json successfully written!");
+              }
+            }
+          }
 
-          let signal_handle = get_signal_handle(big_boy_token.clone(), cancellation_token, None);
-
-          tokio::select! {_ = futures::future::join_all(vec![signal_handle, tui_handle]) => {
-            info!("Exiting...");
-            let _ = logging_provider.shutdown();
-            exit(0);
-          }}
+          return;
         }
         (name, _) => {
           unreachable!("Unsupported subcommand `{name}`")

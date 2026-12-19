@@ -2,7 +2,9 @@
 //!
 //! Sends a `GestureTargetCommand` directly to a module component (such as `blinkie`'s indicator)
 //! via the ModMan send endpoint:
-//!   `com/reboot-codes/clover/hub/modman/modules/by-id/{module_id}/send`
+//!   `com/reboot-codes/clover/hub/{instance_id}/modman/modules/by-id/{module_id}/send`
+//!
+//! Uses `CLOVER_INSTANCE_ID` env var if set, otherwise `*` (Zenoh wildcard).
 //!
 //! Run with:
 //!   cargo run -p clover-hub --example send_component_target -- blinkie 0 on
@@ -31,7 +33,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await
     .map_err(|e| anyhow!("Failed to open Zenoh session: {e}"))?;
 
-  let key_expr = format!("com/reboot-codes/clover/hub/modman/modules/by-id/{module_id}/send");
+  let instance_id = env::var("CLOVER_INSTANCE_ID").unwrap_or_else(|_| "*".to_string());
+  let key_expr = format!("com/reboot-codes/clover/hub/{instance_id}/modman/modules/by-id/{module_id}/send");
 
   // 1. Build the target command
   let cmd = GestureTargetCommand {

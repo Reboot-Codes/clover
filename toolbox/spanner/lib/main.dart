@@ -1,16 +1,27 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:spanner/router.dart';
+import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/src/rust/frb_generated.dart';
 
-void main() {
-  // TODO: Custom window decorations when running on desktop.
+/// Entrypoint for Spanner: initializes the CarbonSteel Rust bridge before launching the UI.
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await RustLib.init(
+    externalLibrary: (Platform.isLinux || Platform.isAndroid)
+        ? ExternalLibrary.open('libcarbon_steel.so')
+        : null,
+  );
   runApp(const ProviderScope(child: MyApp()));
 }
 
-class MyApp extends StatelessWidget {
+/// Root Material application configured with GoRouter and adaptive light/dark themes.
+class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
-  // TODO: Match B.E.N.T.O. more closely.
   ThemeData _generateTheme(bool isDark) {
     return ThemeData(
       brightness: isDark ? Brightness.dark : Brightness.light,
@@ -19,14 +30,27 @@ class MyApp extends StatelessWidget {
     );
   }
 
+  ThemeMode _parseThemeMode(String raw) {
+    switch (raw) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(spannerSettingsProvider).value ??
+        const SpannerSettings();
     return MaterialApp.router(
       routerConfig: router,
       title: 'Spanner',
       theme: _generateTheme(false),
       darkTheme: _generateTheme(true),
-      themeMode: ThemeMode.system,
+      themeMode: _parseThemeMode(settings.themeMode),
     );
   }
 }

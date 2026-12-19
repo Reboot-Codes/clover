@@ -6,7 +6,7 @@
 //! ## Zenoh Endpoints
 //!
 //! ### Publishers
-//! - `com/reboot-codes/clover/hub/logs` ([`LOGS_TOPIC`]): Streams live structured JSON log records.
+//! - `com/reboot-codes/clover/hub/{instance_id}/logs` ([`logs_topic`]): Streams live structured JSON log records.
 //!   Implemented by [`start_zenoh_log_publisher`].
 
 use opentelemetry_sdk::logs::SdkLoggerProvider;
@@ -28,7 +28,13 @@ use tracing_subscriber::{
   Layer,
 };
 
-pub const LOGS_TOPIC: &str = "com/reboot-codes/clover/hub/logs";
+pub const LOGS_TOPIC: &str = "logs";
+
+/// Returns the instance-scoped Zenoh key expression for live log records:
+/// `com/reboot-codes/clover/hub/{instance_id}/logs`.
+pub fn logs_topic(instance_id: &str) -> String {
+  format!("com/reboot-codes/clover/hub/{instance_id}/{LOGS_TOPIC}")
+}
 
 
 /// Structured log record published over Zenoh
@@ -151,7 +157,7 @@ impl tracing::field::Visit for LogEventVisitor {
 /// Spawns an async publisher task that reads from the internal log channel and publishes to Zenoh.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/hub/logs` ([`LOGS_TOPIC`])
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/logs` ([`logs_topic`])
 /// - **Payload Format**: Serialized JSON string of [`CloverLogRecord`]
 /// - **Trigger**: Every log event emitted inside the process (matching `CLOVER_LOG` / default filter).
 ///
@@ -168,12 +174,14 @@ impl tracing::field::Visit for LogEventVisitor {
 /// ```
 pub async fn start_zenoh_log_publisher(
   session: Arc<zenoh::Session>,
+  instance_id: String,
   cancellation_token: CancellationToken,
 ) {
-  let publisher = match session.declare_publisher(LOGS_TOPIC).await {
+  let topic = logs_topic(&instance_id);
+  let publisher = match session.declare_publisher(&topic).await {
     Ok(p) => p,
     Err(e) => {
-      tracing::error!("Failed to declare publisher on {LOGS_TOPIC}: {e}");
+      tracing::error!("Failed to declare publisher on {topic}: {e}");
       return;
     }
   };
@@ -200,7 +208,11 @@ pub async fn start_zenoh_log_publisher(
 }
 
 /// Spawns an async publisher task that connects to Zenoh on the specified port and publishes internal logs to Zenoh
-pub async fn start_zenoh_log_publisher_for_port(port: u16, cancellation_token: CancellationToken) {
+pub async fn start_zenoh_log_publisher_for_port(
+  port: u16,
+  instance_id: String,
+  cancellation_token: CancellationToken,
+) {
   let endpoint = format!("tcp/localhost:{port}");
   let zenoh_config = match crate::utils::configure_zenoh(vec![
     ("connect/endpoints", &format!("[\"{endpoint}\"]")),
@@ -243,7 +255,7 @@ pub async fn start_zenoh_log_publisher_for_port(port: u16, cancellation_token: C
     }
   };
 
-  start_zenoh_log_publisher(session, cancellation_token).await;
+  start_zenoh_log_publisher(session, instance_id, cancellation_token).await;
 }
 
 pub fn setup_logging(use_stdout: bool) -> SdkLoggerProvider {

@@ -16,13 +16,13 @@ use tracing::{
 impl CloverComponentTrait for IndicatorComponent {
   async fn init(
     &mut self,
-    _store: Arc<ModManStore>,
+    store: Arc<ModManStore>,
     module_id: &str,
     component_id: &str,
     session: Arc<zenoh::Session>,
   ) -> Result<(), anyhow::Error> {
     info!("Initializing IndicatorComponent {component_id} on {module_id}...");
-    run_module_self_test(&session, module_id, component_id).await?;
+    run_module_self_test(&session, &store.evt_id(), module_id, component_id).await?;
     debug!("IndicatorComponent initialized successfully.");
     Ok(())
   }

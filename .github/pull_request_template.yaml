@@ -1,0 +1,63 @@
+name: Pull Request
+about: Submit a pull request for C.L.O.V.E.R.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for contributing to **C.L.O.V.E.R.**! Please fill out the sections below and confirm agreement with [CLA.md](CLA.md) before submitting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary & Changes
+      description: Describe what this pull request changes and why.
+      placeholder: Concise overview of the changes, motivation, and any design notes...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      description: Select all parts of the repository touched by this PR.
+      multiple: true
+      options:
+        - clover-hub
+        - carbon-steel
+        - carbon-composition
+        - spanner
+        - core
+        - website
+        - nix / infra
+        - docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing & Verification
+      description: Describe the tests, builds, or hardware checks run to verify these changes.
+      placeholder: e.g., cargo test --workspace, clover-flutter build linux --debug, hardware verification...
+    validations:
+      required: false
+
+  - type: input
+    id: related-issues
+    attributes:
+      label: Related Issues
+      description: "Link any related issues or PRs (e.g., #123, Fixes #45)."
+      placeholder: "#123"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: cla-agreement
+    attributes:
+      label: Contributor License Agreement
+      description: |
+        Contributions require agreement to the [ReCorp LLC Contributor License Agreement (CLA.md)](CLA.md).
+      options:
+        - label: I have read and agree to the ReCorp LLC Contributor License Agreement (CLA.md).
+          required: true
+          visible: [form, content]

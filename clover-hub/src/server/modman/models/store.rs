@@ -32,6 +32,8 @@ use crate::server::warehouse::repos::models::Manifest;
 /// In memory data-store for components, modules, and any needed configuration.
 #[derive(Debug, Clone)]
 pub struct ModManStore {
+  /// Stable UUID of the CloverHub instance this ModMan belongs to.
+  pub instance_id: String,
   /// All currently known modules and their states.
   pub modules: Arc<Mutex<HashMap<String, Module>>>,
   /// All currently known components and their states.
@@ -56,12 +58,17 @@ impl ModManStore {
       Some(cfg) => cfg,
       Option::None => Arc::new(Mutex::new(Config::default())),
     };
+    let instance_id = config
+      .try_lock()
+      .map(|c| c.instance_id.clone())
+      .unwrap_or_default();
     let repos = match optional_repos {
       Some(r) => r,
       Option::None => Arc::new(Mutex::new(HashMap::new())),
     };
 
     ModManStore {
+      instance_id,
       modules: Arc::new(Mutex::new(HashMap::new())),
       components: Arc::new(Mutex::new(HashMap::new())),
       gesture_states: Arc::new(Mutex::new(HashMap::new())),
@@ -74,5 +81,20 @@ impl ModManStore {
       config,
       repos,
     }
+  }
+
+  /// Returns `com/reboot-codes/clover/hub/{instance_id}/modman`.
+  pub fn evt_id(&self) -> String {
+    crate::server::service_evt_id(&self.instance_id, "modman")
+  }
+
+  /// Returns `com/reboot-codes/clover/hub/{instance_id}/warehouse`.
+  pub fn warehouse_evt_id(&self) -> String {
+    crate::server::service_evt_id(&self.instance_id, "warehouse")
+  }
+
+  /// Returns `com/reboot-codes/clover/hub/{instance_id}/renderer`.
+  pub fn renderer_evt_id(&self) -> String {
+    crate::server::service_evt_id(&self.instance_id, "renderer")
   }
 }

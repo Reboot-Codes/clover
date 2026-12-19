@@ -29,16 +29,13 @@ use tracing::{
   warn,
 };
 
-use crate::server::modman::{
-  models::{
-    gestures::{
-      GestureCommand,
-      GestureState,
-      GestureStates,
-    },
-    store::ModManStore,
+use crate::server::modman::models::{
+  gestures::{
+    GestureCommand,
+    GestureState,
+    GestureStates,
   },
-  MODULE_EVT_ID,
+  store::ModManStore,
 };
 
 
@@ -161,8 +158,9 @@ pub async fn gesture_queryable(
   cancellation_token: CancellationToken,
   session: Arc<zenoh::Session>,
 ) {
-  let key_expr = format!("{MODULE_EVT_ID}/gestures/update");
-  let status_key_expr = format!("{MODULE_EVT_ID}/gestures/status");
+  let evt_id = store.evt_id();
+  let key_expr = format!("{evt_id}/gestures/update");
+  let status_key_expr = format!("{evt_id}/gestures/status");
 
   let queryable = match session.declare_queryable(&key_expr).await {
     Ok(q) => q,
@@ -180,7 +178,7 @@ pub async fn gesture_queryable(
     }
   };
 
-  let active_key_expr = format!("{MODULE_EVT_ID}/gestures/active");
+  let active_key_expr = format!("{evt_id}/gestures/active");
   let active_queryable = match session.declare_queryable(&active_key_expr).await {
     Ok(q) => Some(q),
     Err(e) => {
@@ -189,7 +187,7 @@ pub async fn gesture_queryable(
     }
   };
 
-  let all_key_expr = format!("{MODULE_EVT_ID}/gestures/all");
+  let all_key_expr = format!("{evt_id}/gestures/all");
   let all_queryable = match session.declare_queryable(&all_key_expr).await {
     Ok(q) => Some(q),
     Err(e) => {

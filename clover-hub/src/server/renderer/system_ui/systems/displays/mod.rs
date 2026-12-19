@@ -1,17 +1,19 @@
 //! # System UI Displays Subsystem
 //!
 //! Manages Bevy offscreen Render-to-Texture (RTT) cameras, display readbacks, and streaming
-//! QOI-compressed frame envelopes over Zenoh to downstream hardware blitters.
+//! split-encoded frame envelopes (raw RGB for small matrices, TurboJPEG for larger displays)
+//! over Zenoh to downstream hardware blitters and control surfaces.
 //!
 //! ## Zenoh Endpoints
 //!
 //! ### Publishers
-//! - `com/reboot-codes/clover/hub/modman/components/by-id/{display_id}/display/frame`:
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/components/by-id/{display_id}/display/frame`:
 //!   Streams [`DisplayFrameEnvelope`] frames for proxied displays at their configured FPS.
 //!   Implemented by [`display_registrar`].
 
 use crate::server::modman::components::video::displays::models::{
   DisplayFrameEnvelope,
+  FrameEncoding,
   VirtualDisplayComponent,
 };
 
@@ -95,15 +97,15 @@ pub struct ProxiedDisplayTarget {
   pub frame_sender: Option<tokio::sync::mpsc::Sender<DisplayFrameEnvelope>>,
   /// Reusable pre-allocated scratch buffer for unpadded RGBA pixels.
   pub unpadded_buffer: Vec<u8>,
-  /// Reusable pre-allocated buffer for QOI encoded frame bytes.
-  pub qoi_buffer: Vec<u8>,
+  /// Reusable pre-allocated buffer for raw 24-bit RGB pixels on small displays.
+  pub rgb_buffer: Vec<u8>,
 }
 
 /// Ingests display registration requests from [`SystemUIIPC::display_registration_queue`]
 /// and initializes cameras, render targets, textures, and desktop preview windows.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/hub/modman/components/by-id/{display_id}/display/frame`
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/modman/components/by-id/{display_id}/display/frame`
 /// - **Payload Format**: Serialized JSON string of [`DisplayFrameEnvelope`]
 /// - **Trigger**: Dispatched at target display framerate (e.g. 24 or 30 FPS) after GPU texture readback.
 ///
@@ -114,7 +116,8 @@ pub struct ProxiedDisplayTarget {
 ///   "timestamp_ms": 1730620000000,
 ///   "width": 128,
 ///   "height": 64,
-///   "qoi_data": [113, 111, 105, 102, 0, 0, 0, 128, 0, 0, 0, 64, 4, 0]
+///   "encoding": "jpeg",
+///   "data": [255, 216, 255, 224]
 /// }
 /// ```
 pub fn display_registrar(
@@ -311,7 +314,8 @@ pub fn display_registrar(
                 tokio::sync::mpsc::channel::<DisplayFrameEnvelope>(2);
               let session = ipc.zenoh_session.clone();
               let pub_topic = format!(
-                "com/reboot-codes/clover/hub/modman/components/by-id/{display_id}/display/frame"
+                "{}/components/by-id/{display_id}/display/frame",
+                crate::server::service_evt_id(&ipc.instance_id, "modman")
               );
 
               // Dedicated, persistent async publisher worker with 1 declared publisher for display frames
@@ -354,7 +358,7 @@ pub fn display_registrar(
               let frame_duration = std::time::Duration::from_secs_f32(1.0 / target_fps as f32);
               let frame_sender = Some(frame_tx);
               let unpadded_buffer = Vec::with_capacity((width as usize) * (height as usize) * 4);
-              let qoi_buffer = vec![0u8; qoi::encode_max_len(width as u32, height as u32, 4)];
+              let rgb_buffer = Vec::with_capacity((width as usize) * (height as usize) * 3);
 
               // Spawn persistent tracking entity for offscreen render-to-texture display
               commands
@@ -371,7 +375,7 @@ pub fn display_registrar(
                     mirror: is_mirrored,
                     frame_sender,
                     unpadded_buffer,
-                    qoi_buffer,
+                    rgb_buffer,
                   },
                   layer.clone(),
                 ));
@@ -507,7 +511,7 @@ pub fn on_display_readback_complete(
     height,
     ref mut seq,
     ref mut unpadded_buffer,
-    ref mut qoi_buffer,
+    ref mut rgb_buffer,
     ref frame_sender,
     ..
   } = *proxy;
@@ -545,32 +549,48 @@ pub fn on_display_readback_complete(
     return;
   };
 
-  let max_qoi_len = qoi::encode_max_len(width as u32, height as u32, 4);
-  if qoi_buffer.len() < max_qoi_len {
-    qoi_buffer.resize(max_qoi_len, 0);
-  }
+  let timestamp_ms = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap_or_default()
+    .as_millis() as u64;
 
-  match qoi::encode_to_buf(&mut qoi_buffer[..], src_slice, width as u32, height as u32) {
-    Ok(qoi_len) => {
-      let qoi_data = qoi_buffer[..qoi_len].to_vec();
-      let timestamp_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+  // Small matrix displays (e.g. 16x16 NeoPixels) publish raw uncompressed RGB;
+  // larger displays (Spanner viewport / 720p) use TurboJPEG.
+  let encoded = if width_usize * height_usize <= 1024 {
+    rgb_buffer.clear();
+    rgb_buffer.reserve(width_usize * height_usize * 3);
+    for px in src_slice.chunks_exact(4) {
+      rgb_buffer.extend_from_slice(&px[..3]);
+    }
+    Ok((FrameEncoding::RawRgb, rgb_buffer.clone()))
+  } else {
+    let image = turbojpeg::Image {
+      pixels: src_slice,
+      width: width_usize,
+      pitch: initial_row_bytes,
+      height: height_usize,
+      format: turbojpeg::PixelFormat::RGBA,
+    };
+    turbojpeg::compress(image, 85, turbojpeg::Subsamp::Sub2x2)
+      .map(|buf| (FrameEncoding::Jpeg, buf.to_vec()))
+  };
 
+  match encoded {
+    Ok((encoding, data)) => {
       let envelope = DisplayFrameEnvelope {
         seq: curr_seq,
         timestamp_ms,
         width,
         height,
-        qoi_data,
+        encoding,
+        data,
       };
 
       // Send to bounded worker; if worker is still publishing previous frame, drop this frame
       let _ = sender.try_send(envelope);
     }
     Err(e) => {
-      log::error!("Failed to QOI encode display frame for {id}: {e}");
+      log::error!("Failed to encode display frame for {id}: {e}");
     }
   }
 }

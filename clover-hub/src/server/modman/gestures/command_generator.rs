@@ -32,17 +32,14 @@ use carbon_fiber::{
 };
 use tracing::warn;
 
-use crate::server::{
-  modman::MODULE_EVT_ID,
-  warehouse::repos::models::{
-    AnimationSpec,
-    DynamicGestureSpec,
-    GestureSpec,
-    Manifest,
-    Optional,
-    OptionalStrTHashMap,
-    OptionalString,
-  },
+use crate::server::warehouse::repos::models::{
+  AnimationSpec,
+  DynamicGestureSpec,
+  GestureSpec,
+  Manifest,
+  Optional,
+  OptionalStrTHashMap,
+  OptionalString,
 };
 
 /// Evaluates if a body location or archetype string matches a wildcard pattern.
@@ -246,15 +243,16 @@ fn parse_kf_val(kf: &serde_json::Value, channel: &str, initial_val: f64) -> f64 
 
 /// Serializes and dispatches a [`GestureTargetCommand`] to a target module CAN proxy via Zenoh RPC.
 ///
-/// Sends query to `com/reboot-codes/clover/hub/modman/modules/by-id/{module_id}/send`.
+/// Sends query to `com/reboot-codes/clover/hub/{instance_id}/modman/modules/by-id/{module_id}/send`.
 pub async fn dispatch_target(
   session: &zenoh::Session,
+  modman_evt_id: &str,
   module_id: &str,
   component_id: u8,
   target: ComponentTarget,
   transition_ms: u16,
 ) -> Result<(), anyhow::Error> {
-  let key_expr = format!("{MODULE_EVT_ID}/modules/by-id/{module_id}/send");
+  let key_expr = format!("{modman_evt_id}/modules/by-id/{module_id}/send");
 
   let cmd = GestureTargetCommand {
     component_id,

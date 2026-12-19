@@ -42,3 +42,27 @@ android {
 flutter {
     source = "../.."
 }
+
+val buildCarbonSteelAndroid by tasks.registering(Exec::class) {
+    val workspaceRoot = file("../../..")
+    val jniLibsDir = file("src/main/jniLibs")
+    val prebuiltDir = System.getenv("CARBON_STEEL_PREBUILT_ANDROID_DIR")
+    workingDir = workspaceRoot
+
+    if (!prebuiltDir.isNullOrBlank()) {
+        commandLine("sh", "-c", "mkdir -p '${jniLibsDir.absolutePath}' && cp -r '${prebuiltDir}/.' '${jniLibsDir.absolutePath}/'")
+    } else {
+        commandLine(
+            "cargo", "ndk",
+            "-t", "arm64-v8a",
+            "-t", "armeabi-v7a",
+            "-t", "x86_64",
+            "-o", jniLibsDir.absolutePath,
+            "build", "-p", "carbon-steel", "--release"
+        )
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(buildCarbonSteelAndroid)
+}

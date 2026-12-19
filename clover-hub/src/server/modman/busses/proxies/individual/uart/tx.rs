@@ -20,7 +20,6 @@ use crate::server::modman::busses::models::{
   ContentMessage,
 };
 use crate::server::modman::busses::proxies::uart::PortToBind;
-use crate::server::modman::MODULE_EVT_ID;
 
 #[derive(Serialize, Deserialize, Debug, Clone, strum_macros::Display)]
 pub enum UARTTXError {
@@ -52,10 +51,11 @@ pub async fn uart_tx_thread(
   port_session: Arc<zenoh::Session>,
   tx_port_ctx: (String, String),
   mut port_write: WriteHalf<SerialStream>,
+  modman_evt_id: String,
 ) {
   let (module_id, _port_name) = tx_port_ctx;
 
-  let key_expr = format!("{MODULE_EVT_ID}/modules/by-id/{module_id}/send");
+  let key_expr = format!("{modman_evt_id}/modules/by-id/{module_id}/send");
 
   match port_session.declare_queryable(&key_expr).await {
     Ok(queryable) => {

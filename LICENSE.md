@@ -1,3 +1,12 @@
+# Licensing Scope
+
+Unless explicitly stated otherwise in a specific directory or file header, all source code, firmware, hardware schematics, and technical documentation in this repository are licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**, whose full terms appear below.
+
+## Brand & Trademark Exclusion:
+The AGPL-3.0 license grants rights **only** in the copyrightable source code and technical documentation. It grants **no license**—express or implied—to any trademarks, service marks, logos, wordmarks, or visual brand assets owned by **ReCorp LLC** (including **ReCorp™**, **C.L.O.V.E.R.™**, **CloverHub™**, **C.O.R.E.™**, **Spanner™**, **Tesseract™**, **CarbonSteel™**, **CarbonFiber™**, and **B.E.N.T.O.™**). All files located in `/branding` (or `/website/public/branding/`) are governed by `branding/LICENSE-BRANDING.md` and `TRADEMARKS.md`.
+
+---
+
 # GNU AFFERO GENERAL PUBLIC LICENSE
 
 Version 3, 19 November 2007

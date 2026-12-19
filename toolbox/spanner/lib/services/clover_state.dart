@@ -1,0 +1,533 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:spanner/src/rust/frb_api.dart';
+import 'package:spanner/src/rust/models.dart';
+
+/// Locally persisted CloverHub instance entry shown on the landing screen.
+class SavedInstance {
+  final String instanceId;
+  final String label;
+  final List<String> endpoints;
+
+  const SavedInstance({
+    required this.instanceId,
+    required this.label,
+    required this.endpoints,
+  });
+
+  factory SavedInstance.fromJson(Map<String, dynamic> json) => SavedInstance(
+        instanceId: json['instanceId'] as String,
+        label: (json['label'] as String?) ?? (json['instanceId'] as String),
+        endpoints: (json['endpoints'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'instanceId': instanceId,
+        'label': label,
+        'endpoints': endpoints,
+      };
+}
+
+/// Manages locally saved CloverHub instances in [SharedPreferences].
+class SavedInstancesNotifier extends AsyncNotifier<List<SavedInstance>> {
+  static const _prefsKey = 'clover_saved_instances_v1';
+
+  @override
+  Future<List<SavedInstance>> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefsKey);
+    if (raw == null || raw.isEmpty) return const [];
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded
+        .map((e) => SavedInstance.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Inserts or updates a saved instance by [SavedInstance.instanceId].
+  Future<void> saveInstance(SavedInstance instance) async {
+    final current = [...(state.value ?? const <SavedInstance>[])];
+    final idx = current.indexWhere((i) => i.instanceId == instance.instanceId);
+    if (idx >= 0) {
+      current[idx] = instance;
+    } else {
+      current.add(instance);
+    }
+    state = AsyncData(current);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _prefsKey,
+      jsonEncode(current.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  /// Removes a saved instance by [instanceId].
+  Future<void> removeInstance(String instanceId) async {
+    final current = [...(state.value ?? const <SavedInstance>[])]
+      ..removeWhere((i) => i.instanceId == instanceId);
+    state = AsyncData(current);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _prefsKey,
+      jsonEncode(current.map((e) => e.toJson()).toList()),
+    );
+  }
+}
+
+/// Riverpod provider for locally persisted CloverHub instances.
+final savedInstancesProvider =
+    AsyncNotifierProvider<SavedInstancesNotifier, List<SavedInstance>>(
+  SavedInstancesNotifier.new,
+);
+
+/// Immutable snapshot of the active CarbonSteel Zenoh session and live telemetry.
+class CloverSessionState {
+  final bool connected;
+  final bool connecting;
+  final String? instanceId;
+  final List<String> endpoints;
+  final String? error;
+  final List<InstanceStatus> hosts;
+  final List<ModuleSummary> modules;
+  final FrbPortsSummary? ports;
+  final List<GestureCatalogItem> gestures;
+  final FrbActiveGesturesState? activeGestures;
+  final List<AppSummary> apps;
+  final List<CloverLogRecord> logs;
+  final List<ComponentAlertEvent> alerts;
+  final bool systemUiFocused;
+
+  const CloverSessionState({
+    this.connected = false,
+    this.connecting = false,
+    this.instanceId,
+    this.endpoints = const [],
+    this.error,
+    this.hosts = const [],
+    this.modules = const [],
+    this.ports,
+    this.gestures = const [],
+    this.activeGestures,
+    this.apps = const [],
+    this.logs = const [],
+    this.alerts = const [],
+    this.systemUiFocused = false,
+  });
+
+  /// True when this instance includes Simulated Controls or Debug Displays for SystemUI remote control.
+  bool get hasSystemUiRemote => modules.any(
+        (m) =>
+            m.moduleType == 'com.reboot-codes.clover.simulated-controls' ||
+            m.moduleType == 'com.reboot-codes.clover.debug-display',
+      );
+
+  CloverSessionState copyWith({
+    bool? connected,
+    bool? connecting,
+    String? instanceId,
+    List<String>? endpoints,
+    String? error,
+    bool clearError = false,
+    List<InstanceStatus>? hosts,
+    List<ModuleSummary>? modules,
+    FrbPortsSummary? ports,
+    List<GestureCatalogItem>? gestures,
+    FrbActiveGesturesState? activeGestures,
+    List<AppSummary>? apps,
+    List<CloverLogRecord>? logs,
+    List<ComponentAlertEvent>? alerts,
+    bool? systemUiFocused,
+  }) {
+    return CloverSessionState(
+      connected: connected ?? this.connected,
+      connecting: connecting ?? this.connecting,
+      instanceId: instanceId ?? this.instanceId,
+      endpoints: endpoints ?? this.endpoints,
+      error: clearError ? null : (error ?? this.error),
+      hosts: hosts ?? this.hosts,
+      modules: modules ?? this.modules,
+      ports: ports ?? this.ports,
+      gestures: gestures ?? this.gestures,
+      activeGestures: activeGestures ?? this.activeGestures,
+      apps: apps ?? this.apps,
+      logs: logs ?? this.logs,
+      alerts: alerts ?? this.alerts,
+      systemUiFocused: systemUiFocused ?? this.systemUiFocused,
+    );
+  }
+}
+
+/// Manages the active CarbonSteel Zenoh connection, queries, commands, and live streams.
+class CloverSessionNotifier extends Notifier<CloverSessionState> {
+  StreamSubscription<CloverLogRecord>? _logsSub;
+  StreamSubscription<ComponentAlertEvent>? _alertsSub;
+  StreamSubscription<GestureStatusEvent>? _gestureStatusSub;
+  StreamSubscription<DashboardChangeEvent>? _dashboardSub;
+  StreamSubscription<SystemUiFocusEvent>? _focusSub;
+  Timer? _refreshDebounce;
+  final Set<DashboardChangeKind> _pendingRefreshes = <DashboardChangeKind>{};
+
+  @override
+  CloverSessionState build() {
+    ref.onDispose(() {
+      _cancelStreams();
+    });
+    return const CloverSessionState();
+  }
+
+  void _cancelStreams() {
+    _refreshDebounce?.cancel();
+    _refreshDebounce = null;
+    _pendingRefreshes.clear();
+    _logsSub?.cancel();
+    _alertsSub?.cancel();
+    _gestureStatusSub?.cancel();
+    _dashboardSub?.cancel();
+    _focusSub?.cancel();
+    _logsSub = null;
+    _alertsSub = null;
+    _gestureStatusSub = null;
+    _dashboardSub = null;
+    _focusSub = null;
+  }
+
+  /// Connects to [instanceId] over [endpoints] (empty = Zenoh local scouting)
+  /// and starts live log, alert, and gesture status subscriptions.
+  Future<bool> connect({
+    required String instanceId,
+    List<String> endpoints = const [],
+  }) async {
+    _cancelStreams();
+    state = state.copyWith(
+      connecting: true,
+      connected: false,
+      instanceId: instanceId,
+      endpoints: endpoints,
+      clearError: true,
+    );
+
+    try {
+      await frbConnect(endpoints: endpoints, instanceId: instanceId);
+      state = state.copyWith(connected: true, connecting: false);
+      _startStreams();
+      await refreshAll();
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        connected: false,
+        connecting: false,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  void _startStreams() {
+    _logsSub = frbSubscribeLogs().listen((rec) {
+      final updated = [rec, ...state.logs];
+      if (updated.length > 250) {
+        updated.removeRange(250, updated.length);
+      }
+      state = state.copyWith(logs: updated);
+    });
+
+    _alertsSub = frbSubscribeAlerts().listen((evt) {
+      final updated = [evt, ...state.alerts];
+      if (updated.length > 100) {
+        updated.removeRange(100, updated.length);
+      }
+      state = state.copyWith(alerts: updated);
+    });
+
+    _gestureStatusSub = frbSubscribeGestureStatus().listen((_) {
+      refreshGestures();
+    });
+
+    _dashboardSub = frbSubscribeDashboardUpdates().listen((evt) {
+      _pendingRefreshes.add(evt.kind);
+      _refreshDebounce?.cancel();
+      _refreshDebounce = Timer(const Duration(milliseconds: 250), () {
+        final kinds = Set<DashboardChangeKind>.from(_pendingRefreshes);
+        _pendingRefreshes.clear();
+        if (kinds.contains(DashboardChangeKind.status)) {
+          refreshAll();
+          return;
+        }
+        if (kinds.contains(DashboardChangeKind.modules)) refreshModules();
+        if (kinds.contains(DashboardChangeKind.ports)) refreshHostsAndPorts();
+        if (kinds.contains(DashboardChangeKind.apps)) refreshApps();
+      });
+    });
+
+    _focusSub = frbSubscribeSystemUiFocus().listen((evt) {
+      state = state.copyWith(systemUiFocused: evt.focused);
+    });
+  }
+
+  /// Disconnects the active Zenoh session and clears stream subscriptions.
+  Future<void> disconnect() async {
+    _cancelStreams();
+    await frbDisconnect();
+    state = const CloverSessionState();
+  }
+
+  /// Refreshes instance hosts, modules, ports, gestures, and apps.
+  Future<void> refreshAll() async {
+    if (!state.connected) return;
+    await Future.wait([
+      refreshHostsAndPorts(),
+      refreshModules(),
+      refreshGestures(),
+      refreshApps(),
+    ]);
+  }
+
+  /// Queries connected host nodes and bus ports.
+  Future<void> refreshHostsAndPorts() async {
+    if (!state.connected) return;
+    try {
+      final hosts = await frbQueryInstanceStatus();
+      final ports = await frbListPorts();
+      state = state.copyWith(hosts: hosts, ports: ports, clearError: true);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Queries registered modules and their component trees.
+  Future<void> refreshModules() async {
+    if (!state.connected) return;
+    try {
+      final modules = await frbListModules();
+      state = state.copyWith(modules: modules, clearError: true);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Queries the gesture catalog and active priority stacks.
+  Future<void> refreshGestures() async {
+    if (!state.connected) return;
+    try {
+      final gestures = await frbListGestures();
+      final active = await frbGetActiveGestures();
+      state = state.copyWith(
+        gestures: gestures,
+        activeGestures: active,
+        clearError: true,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Queries installed/running AppDaemon applications.
+  Future<void> refreshApps() async {
+    if (!state.connected) return;
+    try {
+      final apps = await frbListApps();
+      state = state.copyWith(apps: apps, clearError: true);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Dispatches a direct component target command to [moduleId]/[componentId].
+  Future<void> sendComponentTarget({
+    required String moduleId,
+    required int componentId,
+    required ComponentTargetInput target,
+    int transitionMs = 0,
+  }) async {
+    try {
+      await frbSendComponentTarget(
+        moduleId: moduleId,
+        componentId: componentId,
+        target: target,
+        transitionMs: transitionMs,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Broadcasts an emergency stop to all modules on the connected instance.
+  Future<void> estopAll() async {
+    try {
+      await frbEstopAll();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Submits a pairing PIN for a pending module adoption.
+  Future<void> submitModulePin(String moduleId, String pin) async {
+    try {
+      await frbSubmitModulePin(moduleId: moduleId, pin: pin);
+      await refreshModules();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Sends a gesture lifecycle update (`Begin`, `Pause`, `Resume`, `End`).
+  Future<void> sendGestureUpdate(GestureUpdateCommand cmd) async {
+    try {
+      await frbSendGestureUpdate(cmd: cmd);
+      await refreshGestures();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Publishes a JSON alert payload to a component alert topic (e.g. simulated controls).
+  Future<void> publishComponentAlert(String componentId, String alertJson) async {
+    try {
+      await frbPublishComponentAlert(
+        componentId: componentId,
+        alertJson: alertJson,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Sends a semantic SystemUI navigation or focus event directly to
+  /// `com/reboot-codes/clover/hub/{instance_id}/renderer/system-ui/input`.
+  Future<void> sendSystemUiInput(
+    SystemUiAction action, {
+    bool pressed = true,
+    bool autoFocus = true,
+    bool? focus,
+  }) async {
+    if (focus != null) {
+      state = state.copyWith(systemUiFocused: focus);
+    } else if (autoFocus && pressed) {
+      state = state.copyWith(systemUiFocused: true);
+    }
+    try {
+      await frbSendSystemUiInput(
+        action: action,
+        pressed: pressed,
+        autoFocus: autoFocus,
+        focus: focus,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Controls an AppDaemon application (`Start`, `Stop`, `Restart`).
+  Future<void> controlApp(String appId, AppCommand cmd) async {
+    try {
+      await frbControlApp(appId: appId, cmd: cmd);
+      await refreshApps();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+}
+
+/// Riverpod provider for the active [CloverSessionNotifier].
+final cloverSessionProvider =
+    NotifierProvider<CloverSessionNotifier, CloverSessionState>(
+  CloverSessionNotifier.new,
+);
+
+/// Controls whether the Configurator Overview dashboard grid is in edit mode.
+class DashboardEditModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  /// Toggles dashboard edit mode on or off.
+  void toggle() => state = !state;
+
+  /// Sets dashboard edit mode explicitly.
+  void setEditing(bool editing) => state = editing;
+}
+
+/// Riverpod provider for Configurator dashboard edit mode.
+final dashboardEditModeProvider =
+    NotifierProvider<DashboardEditModeNotifier, bool>(
+  DashboardEditModeNotifier.new,
+);
+
+/// Persistent user preferences for Spanner.
+class SpannerSettings {
+  final String themeMode;
+  final String defaultEndpoint;
+  final int discoveryTimeoutMs;
+  final bool autoScrollLogs;
+  final int maxLogLines;
+
+  const SpannerSettings({
+    this.themeMode = 'system',
+    this.defaultEndpoint = 'tcp/localhost:6699',
+    this.discoveryTimeoutMs = 1500,
+    this.autoScrollLogs = true,
+    this.maxLogLines = 250,
+  });
+
+  SpannerSettings copyWith({
+    String? themeMode,
+    String? defaultEndpoint,
+    int? discoveryTimeoutMs,
+    bool? autoScrollLogs,
+    int? maxLogLines,
+  }) {
+    return SpannerSettings(
+      themeMode: themeMode ?? this.themeMode,
+      defaultEndpoint: defaultEndpoint ?? this.defaultEndpoint,
+      discoveryTimeoutMs: discoveryTimeoutMs ?? this.discoveryTimeoutMs,
+      autoScrollLogs: autoScrollLogs ?? this.autoScrollLogs,
+      maxLogLines: maxLogLines ?? this.maxLogLines,
+    );
+  }
+
+  factory SpannerSettings.fromJson(Map<String, dynamic> json) =>
+      SpannerSettings(
+        themeMode: (json['themeMode'] as String?) ?? 'system',
+        defaultEndpoint:
+            (json['defaultEndpoint'] as String?) ?? 'tcp/localhost:6699',
+        discoveryTimeoutMs: (json['discoveryTimeoutMs'] as num?)?.toInt() ?? 1500,
+        autoScrollLogs: (json['autoScrollLogs'] as bool?) ?? true,
+        maxLogLines: (json['maxLogLines'] as num?)?.toInt() ?? 250,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'themeMode': themeMode,
+        'defaultEndpoint': defaultEndpoint,
+        'discoveryTimeoutMs': discoveryTimeoutMs,
+        'autoScrollLogs': autoScrollLogs,
+        'maxLogLines': maxLogLines,
+      };
+}
+
+/// Manages persistent [SpannerSettings] in [SharedPreferences].
+class SpannerSettingsNotifier extends AsyncNotifier<SpannerSettings> {
+  static const _prefsKey = 'clover_spanner_settings_v1';
+
+  @override
+  Future<SpannerSettings> build() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefsKey);
+    if (raw == null || raw.isEmpty) return const SpannerSettings();
+    return SpannerSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  }
+
+  Future<void> updateSettings(SpannerSettings next) async {
+    state = AsyncData(next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
+  }
+}
+
+/// Riverpod provider for [SpannerSettings].
+final spannerSettingsProvider =
+    AsyncNotifierProvider<SpannerSettingsNotifier, SpannerSettings>(
+  SpannerSettingsNotifier.new,
+);

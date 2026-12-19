@@ -1,10 +1,563 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sliver_dashboard/sliver_dashboard.dart';
+import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/src/rust/models.dart';
 
-class ConfiguratorOverview extends StatelessWidget {
+/// Movable, resizable Configurator Overview powered by `sliver_dashboard`.
+class ConfiguratorOverview extends ConsumerStatefulWidget {
   const ConfiguratorOverview({super.key});
 
   @override
+  ConsumerState<ConfiguratorOverview> createState() =>
+      _ConfiguratorOverviewState();
+}
+
+class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
+  late final DashboardController _dashboardController;
+  final ScrollController _logScrollController = ScrollController();
+  bool _autoScrollLogs = true;
+  bool _programmaticScroll = false;
+  int _lastLogCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialAutoScroll =
+        ref.read(spannerSettingsProvider).value?.autoScrollLogs ?? true;
+    _autoScrollLogs = initialAutoScroll;
+
+    _dashboardController = DashboardController(
+      initialSlotCount: 12,
+      initialLayout: const [
+        LayoutItem(id: 'body_areas', x: 0, y: 0, w: 6, h: 4, minW: 3, minH: 3),
+        LayoutItem(id: 'estop', x: 6, y: 0, w: 3, h: 2, minW: 2, minH: 2),
+        LayoutItem(
+          id: 'power_connectivity',
+          x: 9,
+          y: 0,
+          w: 3,
+          h: 2,
+          minW: 3,
+          minH: 2,
+        ),
+        LayoutItem(
+          id: 'quick_gestures',
+          x: 6,
+          y: 2,
+          w: 6,
+          h: 2,
+          minW: 3,
+          minH: 2,
+        ),
+        LayoutItem(
+          id: 'gesture_stack',
+          x: 0,
+          y: 4,
+          w: 5,
+          h: 4,
+          minW: 3,
+          minH: 3,
+        ),
+        LayoutItem(id: 'logs', x: 5, y: 4, w: 7, h: 4, minW: 4, minH: 3),
+      ],
+    );
+    _dashboardController.isEditing.value = ref.read(dashboardEditModeProvider);
+  }
+
+  void _scrollLogsToBottom() {
+    if (_logScrollController.hasClients) {
+      _programmaticScroll = true;
+      _logScrollController.jumpTo(
+        _logScrollController.position.maxScrollExtent,
+      );
+      _programmaticScroll = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _logScrollController.dispose();
+    _dashboardController.dispose();
+    super.dispose();
+  }
+
+  Widget _cardShell({
+    required String title,
+    required IconData icon,
+    required Widget child,
+    List<Widget> actions = const [],
+  }) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            color: theme.colorScheme.surfaceContainerHighest,
+            child: Row(
+              children: [
+                Icon(icon, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                ...actions,
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: child,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBodyAreasCard(CloverSessionState session) {
+    final totalModules = session.modules.length;
+    final onlineModules = session.modules.where((m) => m.initialized).length;
+    final alertCount = session.alerts.length;
+    return _cardShell(
+      title: 'Body Areas & System Status',
+      icon: Icons.accessibility_new,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh, size: 18),
+          tooltip: 'Refresh',
+          onPressed: session.connected
+              ? () => ref.read(cloverSessionProvider.notifier).refreshAll()
+              : null,
+        ),
+      ],
+      child: ListView(
+        children: [
+          _statusTile(
+            label: 'Modules Online',
+            value: '$onlineModules / $totalModules',
+            color: onlineModules == totalModules && totalModules > 0
+                ? Colors.green
+                : Colors.orange,
+          ),
+          _statusTile(
+            label: 'Active Alerts',
+            value: '$alertCount',
+            color: alertCount > 0 ? Colors.red : Colors.green,
+          ),
+          const Divider(),
+          if (session.modules.isEmpty)
+            const Text(
+              'No modules registered yet.',
+              style: TextStyle(color: Colors.grey),
+            )
+          else
+            ...session.modules.map(
+              (m) => ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  m.initialized ? Icons.check_circle : Icons.warning_amber,
+                  color: m.initialized ? Colors.green : Colors.orange,
+                  size: 18,
+                ),
+                title: Text(m.customName ?? m.moduleName),
+                subtitle: Text('${m.components.length} component(s) • ${m.connectionType}'),
+                trailing: const Icon(Icons.chevron_right, size: 18),
+                onTap: session.instanceId != null
+                    ? () => context.push(
+                          '/configurator/${session.instanceId}/modules/${m.id}',
+                        )
+                    : null,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusTile({
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEstopCard(CloverSessionState session) {
+    return _cardShell(
+      title: 'Emergency Stop',
+      icon: Icons.emergency,
+      child: Center(
+        child: SizedBox.expand(
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.red.shade700,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: session.connected
+                ? () => ref.read(cloverSessionProvider.notifier).estopAll()
+                : null,
+            icon: const Icon(Icons.stop_circle, size: 28),
+            label: const Text(
+              'E-STOP ALL',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPowerConnectivityCard(CloverSessionState session) {
+    final canPorts = session.ports?.can2.length ?? 0;
+    final uartPorts = session.ports?.uart.length ?? 0;
+    return _cardShell(
+      title: 'Power & Connectivity',
+      icon: Icons.bolt,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _statusTile(
+            label: 'Zenoh',
+            value: session.connected ? 'Connected' : 'Offline',
+            color: session.connected ? Colors.green : Colors.red,
+          ),
+          _statusTile(
+            label: 'Hosts',
+            value: '${session.hosts.length}',
+            color: session.hosts.isNotEmpty ? Colors.green : Colors.grey,
+          ),
+          _statusTile(
+            label: 'Ports (CAN2 / UART)',
+            value: '$canPorts / $uartPorts',
+            color: (canPorts + uartPorts) > 0 ? Colors.blue : Colors.grey,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickGesturesCard(CloverSessionState session) {
+    final gestures = session.gestures.take(8).toList();
+    return _cardShell(
+      title: 'Quick Access Gestures',
+      icon: Icons.flash_on,
+      child: gestures.isEmpty
+          ? const Center(
+              child: Text(
+                'No gestures loaded.',
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          : SingleChildScrollView(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: gestures
+                    .map(
+                      (g) => ActionChip(
+                        avatar: const Icon(Icons.play_arrow, size: 16),
+                        label: Text(g.name.isNotEmpty ? g.name : g.id),
+                        onPressed: session.connected
+                            ? () => ref
+                                .read(cloverSessionProvider.notifier)
+                                .sendGestureUpdate(
+                                  GestureUpdateCommand.begin(
+                                    name: g.id,
+                                    priority: 10,
+                                    repeat: false,
+                                  ),
+                                )
+                            : null,
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+    );
+  }
+
+  Widget _buildGestureStackCard(CloverSessionState session) {
+    final active = session.activeGestures;
+    final fg = active?.foreground ?? const [];
+    final bg = active?.background ?? const [];
+    final all = [
+      ...fg.map((g) => ('FG', g)),
+      ...bg.map((g) => ('BG', g)),
+    ];
+
+    return _cardShell(
+      title: 'Current Gesture Stack',
+      icon: Icons.layers,
+      child: all.isEmpty
+          ? const Center(
+              child: Text(
+                'No active gestures running.',
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          : ListView.builder(
+              itemCount: all.length,
+              itemBuilder: (context, idx) {
+                final (layer, name) = all[idx];
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Chip(label: Text(layer)),
+                  title: Text(name, overflow: TextOverflow.ellipsis),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.pause, size: 18),
+                        tooltip: 'Pause',
+                        onPressed: () => ref
+                            .read(cloverSessionProvider.notifier)
+                            .sendGestureUpdate(
+                              GestureUpdateCommand.pause(name: name),
+                            ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        tooltip: 'Resume',
+                        onPressed: () => ref
+                            .read(cloverSessionProvider.notifier)
+                            .sendGestureUpdate(
+                              GestureUpdateCommand.resume(name: name),
+                            ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.stop, size: 18),
+                        tooltip: 'End',
+                        onPressed: () => ref
+                            .read(cloverSessionProvider.notifier)
+                            .sendGestureUpdate(
+                              GestureUpdateCommand.end(name: name),
+                            ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  Color _logLevelColor(String level) {
+    switch (level.toUpperCase()) {
+      case 'ERROR':
+        return Colors.redAccent;
+      case 'WARN':
+      case 'WARNING':
+        return Colors.orangeAccent;
+      case 'INFO':
+        return Colors.lightGreenAccent.shade400;
+      case 'DEBUG':
+        return Colors.lightBlueAccent;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  String _formatLogTimestamp(String raw) {
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return raw;
+    final local = parsed.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    final ss = local.second.toString().padLeft(2, '0');
+    final ms = local.millisecond.toString().padLeft(3, '0');
+    return '$hh:$mm:$ss.$ms';
+  }
+
+  Widget _buildLogsCard(CloverSessionState session) {
+    final chronologicalLogs = session.logs.reversed.toList();
+    if (_autoScrollLogs &&
+        chronologicalLogs.isNotEmpty &&
+        chronologicalLogs.length != _lastLogCount) {
+      _lastLogCount = chronologicalLogs.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollLogsToBottom());
+    } else if (chronologicalLogs.length != _lastLogCount) {
+      _lastLogCount = chronologicalLogs.length;
+    }
+
+    return _cardShell(
+      title: 'Live Log Stream (${chronologicalLogs.length})',
+      icon: Icons.terminal,
+      actions: [
+        InkWell(
+          onTap: () {
+            final next = !_autoScrollLogs;
+            setState(() => _autoScrollLogs = next);
+            if (next && _logScrollController.hasClients) {
+              _logScrollController.jumpTo(
+                _logScrollController.position.maxScrollExtent,
+              );
+            }
+          },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(
+                value: _autoScrollLogs,
+                visualDensity: VisualDensity.compact,
+                onChanged: (v) {
+                  final next = v ?? true;
+                  setState(() => _autoScrollLogs = next);
+                  if (next && _logScrollController.hasClients) {
+                    _logScrollController.jumpTo(
+                      _logScrollController.position.maxScrollExtent,
+                    );
+                  }
+                },
+              ),
+              const Text('Auto-Scroll', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 4),
+            ],
+          ),
+        ),
+      ],
+      child: chronologicalLogs.isEmpty
+          ? const Center(
+              child: Text(
+                'Waiting for CloverHub logs...',
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          : SelectionArea(
+              child: NotificationListener<Notification>(
+                onNotification: (notification) {
+                  if (notification is ScrollMetricsNotification) {
+                    if (_autoScrollLogs) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => _scrollLogsToBottom(),
+                      );
+                    }
+                    return false;
+                  }
+                  if (!_programmaticScroll &&
+                      notification is ScrollUpdateNotification) {
+                    if (!_logScrollController.hasClients) return false;
+                    final pos = _logScrollController.position;
+                    final atBottom = pos.pixels >= (pos.maxScrollExtent - 12.0);
+                    if (atBottom != _autoScrollLogs) {
+                      setState(() => _autoScrollLogs = atBottom);
+                    }
+                  }
+                  return false;
+                },
+                child: ListView.builder(
+                  controller: _logScrollController,
+                  itemCount: chronologicalLogs.length,
+                itemBuilder: (context, idx) {
+                  final rec = chronologicalLogs[idx];
+                  final levelColor = _logLevelColor(rec.level);
+                  final ts = _formatLogTimestamp(rec.timestamp);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text.rich(
+                      TextSpan(
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '$ts ',
+                            style: const TextStyle(color: Colors.grey),
+                          ),
+                          TextSpan(
+                            text: '[${rec.level}] ',
+                            style: TextStyle(
+                              color: levelColor,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          TextSpan(
+                            text: '${rec.target}: ',
+                            style: const TextStyle(color: Colors.cyanAccent),
+                          ),
+                          TextSpan(text: rec.message),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Text("Overview");
+    final session = ref.watch(cloverSessionProvider);
+    ref.listen<bool>(dashboardEditModeProvider, (_, next) {
+      _dashboardController.isEditing.value = next;
+    });
+
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Dashboard<String>(
+        controller: _dashboardController,
+        slotAspectRatio: 1.2,
+        breakpoints: {0.0: 4, 600.0: 8, 1000.0: 12},
+        dragStartGesture: DragStartGesture.tap,
+        itemBuilder: (context, item) {
+          return Consumer(
+            builder: (context, itemRef, _) {
+              final liveSession = itemRef.watch(cloverSessionProvider);
+              switch (item.id) {
+                case 'body_areas':
+                  return _buildBodyAreasCard(liveSession);
+                case 'estop':
+                  return _buildEstopCard(liveSession);
+                case 'power_connectivity':
+                  return _buildPowerConnectivityCard(liveSession);
+                case 'quick_gestures':
+                  return _buildQuickGesturesCard(liveSession);
+                case 'gesture_stack':
+                  return _buildGestureStackCard(liveSession);
+                case 'logs':
+                  return _buildLogsCard(liveSession);
+                default:
+                  return const SizedBox.shrink();
+              }
+            },
+          );
+        },
+      ),
+    );
   }
 }

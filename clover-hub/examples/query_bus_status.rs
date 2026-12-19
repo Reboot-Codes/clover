@@ -1,29 +1,35 @@
 //! Query Bus Status Example
 //!
 //! Queries all registered modules, hardware ports, and gesture systems over Zenoh:
-//! - `com/reboot-codes/clover/hub/modman/modules/all`
-//! - `com/reboot-codes/clover/hub/modman/ports/all`
-//! - `com/reboot-codes/clover/hub/modman/gestures/active`
+//! - `com/reboot-codes/clover/hub/{instance_id}/status`
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/modules/all`
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/ports/all`
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/gestures/active`
+//!
+//! Uses `CLOVER_INSTANCE_ID` env var if set, otherwise `*` (Zenoh wildcard).
 //!
 //! Run with:
 //!   cargo run -p clover-hub --example query_bus_status
 
+use std::env;
 use std::time::Duration;
 use anyhow::anyhow;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+  let instance_id = env::var("CLOVER_INSTANCE_ID").unwrap_or_else(|_| "*".to_string());
   let session = zenoh::open(zenoh::Config::default())
     .await
     .map_err(|e| anyhow!("Failed to open Zenoh session: {e}"))?;
 
   let endpoints = [
-    ("Registered Modules", "com/reboot-codes/clover/hub/modman/modules/all"),
-    ("Bus Hardware Ports", "com/reboot-codes/clover/hub/modman/ports/all"),
-    ("Active Gestures", "com/reboot-codes/clover/hub/modman/gestures/active"),
+    ("Instance Status", format!("com/reboot-codes/clover/hub/{instance_id}/status")),
+    ("Registered Modules", format!("com/reboot-codes/clover/hub/{instance_id}/modman/modules/all")),
+    ("Bus Hardware Ports", format!("com/reboot-codes/clover/hub/{instance_id}/modman/ports/all")),
+    ("Active Gestures", format!("com/reboot-codes/clover/hub/{instance_id}/modman/gestures/active")),
   ];
 
-  for (label, key) in endpoints {
+  for (label, key) in &endpoints {
     println!("\n=== {label} ({key}) ===");
     let replies = session.get(key).await.map_err(|e| anyhow!("Query error: {e}"))?;
 

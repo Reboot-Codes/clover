@@ -208,16 +208,18 @@ pub async fn bind_uart_port(
           let tx_port_ctx = (bind_info.module_id.clone(), port.port_name.clone());
           let tx_bind_info = bind_info.clone();
           let tx_session = port_session.clone();
+          let tx_evt_id = store.evt_id();
           sub_handles.push(tokio::task::spawn(async move {
-            uart_tx_thread(tx_bind_info, tx_session, tx_port_ctx, port_write).await;
+            uart_tx_thread(tx_bind_info, tx_session, tx_port_ctx, port_write, tx_evt_id).await;
           }));
 
           let (read_channel, rx_channel) = tokio::sync::mpsc::unbounded_channel::<BusMessage>();
 
           let rx_port_ctx = (bind_info.module_id.clone(), port.port_name.clone());
           let rx_session = port_session.clone();
+          let rx_evt_id = store.evt_id();
           sub_handles.push(tokio::task::spawn(async move {
-            uart_rx_thread(rx_port_ctx, rx_channel, rx_session).await;
+            uart_rx_thread(rx_port_ctx, rx_channel, rx_session, rx_evt_id).await;
           }));
 
           let bridge = SyncIoBridge::new(port_read);

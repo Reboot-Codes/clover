@@ -1,0 +1,4 @@
+rust_input: crate::frb_api
+rust_root: ../carbon-steel
+dart_output: lib/src/rust
+c_output: ios/Runner/frb_generated.h

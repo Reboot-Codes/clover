@@ -17,8 +17,6 @@ use tracing::{
   warn,
 };
 
-use crate::server::warehouse::MODULE_EVT_ID;
-
 pub struct ZenohStorageService {
   pool: SqlitePool,
   session: Arc<zenoh::Session>,
@@ -49,8 +47,8 @@ impl ZenohStorageService {
     Ok(Self { pool, session })
   }
 
-  pub async fn run(self, cancellation_token: CancellationToken) {
-    let db_key_prefix = format!("{MODULE_EVT_ID}/db/**");
+  pub async fn run(self, evt_id: String, cancellation_token: CancellationToken) {
+    let db_key_prefix = format!("{evt_id}/db/**");
     let queryable = match self.session.declare_queryable(&db_key_prefix).await {
       Ok(q) => q,
       Err(e) => {

@@ -1,0 +1,15 @@
+[package]
+name = "carbon-composition"
+version = "0.1.0"
+edition = "2021"
+description = "Shared .clover.json(c) manifest schema, validation, and modification library for Clover."
+
+[features]
+default = ["core"]
+core = []
+
+[dependencies]
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = "1.0"
+serde_json_lenient = { workspace = true }
+thiserror = "1.0"

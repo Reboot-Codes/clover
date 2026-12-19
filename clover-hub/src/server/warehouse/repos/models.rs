@@ -72,234 +72,39 @@ pub struct ResolutionCtx {
   pub builtin: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequiredSingleManifestEntry<T> {
-  Some(T),
-  ImportString(String),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalSingleManifestSpecEntry<T> {
-  Some(T),
-  ImportString(String),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalStrTHashMap<T> {
-  Some(HashMap<String, T>),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RequiredStrTHashMap<T>(pub HashMap<String, RequiredSingleManifestEntry<T>>);
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalBoolean {
-  Some(bool),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequiredBoolean {
-  Some(bool),
-  ImportString(String),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalListManifestSpecEntry<T> {
-  Some(HashMap<String, RequiredSingleManifestEntry<T>>),
-  ImportString(String),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RequiredListManifestSpecEntry<T> {
-  Some(HashMap<String, RequiredSingleManifestEntry<T>>),
-  ImportString(String),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ManifestEntry<T> {
-  RequiredSingleManifestEntry(RequiredSingleManifestEntry<T>),
-  OptionalSingleManifestEntry(OptionalSingleManifestSpecEntry<T>),
-  RequiredListManifestEntry(RequiredListManifestSpecEntry<T>),
-  OptionalListManifestEntry(OptionalListManifestSpecEntry<T>),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalStrStrHashMap {
-  Some(HashMap<String, String>),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalStringListManifestSpecEntry {
-  Some(HashMap<String, String>),
-  ImportString(String),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum OptionalString {
-  Some(String),
-  #[default]
-  None,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(untagged)]
-pub enum Optional<T> {
-  Some(T),
-  ImportString(String),
-  #[default]
-  None,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct RequiredString(pub String);
-
-// ---------- ***RAW*** Manifiest Entry Types Start Here ----------
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ManifestSpec {
-  pub name: Option<String>,
-  pub version: String,
-  pub base: Option<String>,
-  #[serde(default)]
-  pub directory: OptionalSingleManifestSpecEntry<RawDirectorySpec>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawDirectorySpec {
-  #[serde(default)]
-  pub modules: OptionalListManifestSpecEntry<RawModuleSpec>,
-  #[serde(default)]
-  pub applications: OptionalListManifestSpecEntry<RawApplicationSpec>,
-  #[cfg(feature = "core")]
-  #[serde(rename = "gesture-packs", default)]
-  pub gesture_packs: OptionalListManifestSpecEntry<RawGesturePackSpec>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawModuleSpec {
-  pub name: Option<String>,
-  #[serde(default)]
-  pub location: Option<String>,
-  #[serde(default)]
-  pub internal: OptionalSingleManifestSpecEntry<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawApplicationSpec {
-  pub name: String,
-  pub version: String,
-  #[serde(default)]
-  pub intents: OptionalStringListManifestSpecEntry,
-  #[serde(default)]
-  pub containers: OptionalListManifestSpecEntry<RawContainerSpec>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawContainerSpec {
-  #[serde(default)]
-  pub interface: OptionalSingleManifestSpecEntry<bool>,
-  #[serde(default)]
-  pub build: OptionalSingleManifestSpecEntry<RawBuildConfig>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawBuildConfig {
-  /// Url to either container repo, or source git repo
-  pub url: String,
-  /// Optional repository creds
-  #[serde(default)]
-  pub creds: OptionalSingleManifestSpecEntry<RawRepoCreds>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawRepoCreds {
-  /// Optional username if the login scheme requires it.
-  pub username: Option<String>,
-  /// Either API key or password.
-  pub key: String,
-}
-
+pub use carbon_composition::{
+  ManifestEntry,
+  ManifestSpec,
+  Optional,
+  OptionalBoolean,
+  OptionalListManifestSpecEntry,
+  OptionalSingleManifestSpecEntry,
+  OptionalStrStrHashMap,
+  OptionalStrTHashMap,
+  OptionalString,
+  OptionalStringListManifestSpecEntry,
+  RawApplicationSpec,
+  RawBuildConfig,
+  RawContainerSpec,
+  RawDirectorySpec,
+  RawModuleSpec,
+  RawRepoCreds,
+  RequiredBoolean,
+  RequiredListManifestSpecEntry,
+  RequiredSingleManifestEntry,
+  RequiredStrTHashMap,
+  RequiredString,
+};
 #[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawGesturePackSpec {
-  pub name: Option<String>,
-  #[serde(default)]
-  pub description: Option<String>,
-  #[serde(default)]
-  pub gestures: OptionalListManifestSpecEntry<RawGestureSpec>,
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RawGestureSpec {
-  RawStaticGestureSpec(RawStaticGestureSpec),
-  RawDynamicGestureSpec(RawDynamicGestureSpec),
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RawStaticGestureSpec {
-  #[serde(rename = "static-url")]
-  pub static_url: String,
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawDynamicGestureSpec {
-  pub name: Option<String>,
-  #[serde(default)]
-  pub configs: OptionalListManifestSpecEntry<RawArchetypeTargetSpec>,
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawArchetypeTargetSpec {
-  #[serde(default)]
-  pub targets: OptionalListManifestSpecEntry<RawAreaTargetSpec>,
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawAreaTargetSpec {
-  #[serde(rename = "@animation", default)]
-  pub animation: OptionalSingleManifestSpecEntry<RawAnimationSpec>,
-}
-
-#[cfg(feature = "core")]
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct RawAnimationSpec {
-  #[serde(rename = "type", default)]
-  pub anim_type: Option<String>,
-  #[serde(default)]
-  pub curve: Option<String>,
-  #[serde(default)]
-  pub duration: Option<f64>,
-  #[serde(default)]
-  pub keyframes: Option<serde_json::Value>,
-}
+pub use carbon_composition::{
+  RawAnimationSpec,
+  RawArchetypeTargetSpec,
+  RawAreaTargetSpec,
+  RawDynamicGestureSpec,
+  RawGesturePackSpec,
+  RawGestureSpec,
+  RawStaticGestureSpec,
+};
 
 // ---------- ***COMPILED*** Manifest Entry Types Start Here ----------
 

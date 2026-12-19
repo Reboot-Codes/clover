@@ -113,13 +113,13 @@ pub async fn setup_warehouse(data_dir: String, store: Arc<WarehouseStore>) -> Re
       if !config_file_path.exists() {
         match fs::File::create(config_file_path.clone()).await {
           Ok(mut file) => {
-            match file
-              .write_all(
-                serde_json_lenient::to_string_pretty::<Config>(&Default::default())
-                  .unwrap()
-                  .as_bytes(),
-              )
-              .await
+          match file
+            .write_all(
+              carbon_composition::config::serialize_config::<Config>(&Default::default(), true)
+                .unwrap()
+                .as_bytes(),
+            )
+            .await
             {
               Ok(_) => {
                 info!("Wrote default config!");
@@ -144,14 +144,26 @@ pub async fn setup_warehouse(data_dir: String, store: Arc<WarehouseStore>) -> Re
   match err {
     Some(_) => {}
     None => {
-      match fs::File::open(config_file_path).await {
+      match fs::File::open(config_file_path.clone()).await {
         Ok(mut config_file) => {
           let mut contents = String::new();
 
           // TODO: Add repair option to fix broken config files.
           match config_file.read_to_string(&mut contents).await {
-            Ok(_) => match serde_json_lenient::from_str::<Config>(&contents) {
-              Ok(config_values) => {
+            Ok(_) => match carbon_composition::config::parse_config::<Config>(&contents) {
+              Ok(mut config_values) => {
+                if config_values.instance_id.trim().is_empty() {
+                  config_values.instance_id = uuid::Uuid::new_v4().to_string();
+                  info!(
+                    "Generated new instance_id `{}` and persisting to config.json...",
+                    config_values.instance_id
+                  );
+                  if let Ok(serialized) =
+                    carbon_composition::config::serialize_config(&config_values, true)
+                  {
+                    let _ = fs::write(&config_file_path, serialized.as_bytes()).await;
+                  }
+                }
                 *store.config.lock().await = config_values;
                 debug!("Loaded config!");
               }
@@ -235,12 +247,12 @@ pub async fn setup_warehouse(data_dir: String, store: Arc<WarehouseStore>) -> Re
   }
 }
 
-pub const MODULE_EVT_ID: &str = "com/reboot-codes/clover/hub/warehouse";
+pub const SERVICE_NAME: &str = "warehouse";
 
 /// Main service function for Warehouse. Maintains an ongoing connection to Zenoh, and will manage filesystem operations as needed.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/hub/warehouse/status`
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/warehouse/status`
 /// - **Payload Format**: String status tokens (`"started"`, `"stopping"`)
 ///
 /// #### Payload Example
@@ -255,6 +267,9 @@ pub async fn warehouse_main(
   port: u16,
 ) {
   info!("Starting Warehouse...");
+
+  let instance_id = store.config.lock().await.instance_id.clone();
+  let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
 
   let endpoint = format!("[\"tcp/localhost:{port}\"]");
   let config_ret = configure_zenoh(vec![
@@ -276,20 +291,21 @@ pub async fn warehouse_main(
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
-            .declare_publisher(format!("{MODULE_EVT_ID}/status"))
+            .declare_publisher(format!("{evt_id}/status"))
             .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();
 
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
-          let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session));
+          let ipc_evt_id = evt_id.clone();
+          let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session, ipc_evt_id));
 
           let db_path = store.config.lock().await.data_dir.join("/db.sqlite").to_string();
           let storage_token = cancellation_tokens.0.clone();
           let storage_session = session.clone();
           let storage_handle = match storage::ZenohStorageService::init(&db_path, storage_session).await {
-            Ok(service) => Some(tokio::task::spawn(service.run(storage_token))),
+            Ok(service) => Some(tokio::task::spawn(service.run(evt_id.clone(), storage_token))),
             Err(e) => {
               error!("Failed to initialize Warehouse Zenoh storage: {e}");
               None

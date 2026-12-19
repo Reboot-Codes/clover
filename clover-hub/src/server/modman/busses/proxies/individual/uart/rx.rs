@@ -1,9 +1,6 @@
 use std::sync::Arc;
 
-use crate::server::modman::{
-  busses::models::BusMessage,
-  MODULE_EVT_ID,
-};
+use crate::server::modman::busses::models::BusMessage;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::{
   debug,
@@ -20,10 +17,11 @@ pub async fn uart_rx_thread(
   rx_port_ctx: (String, String),
   mut rx_channel: UnboundedReceiver<BusMessage>,
   port_session: Arc<zenoh::Session>,
+  modman_evt_id: String,
 ) {
   let (module_id, _port_name) = rx_port_ctx;
 
-  let key_expr = format!("{MODULE_EVT_ID}/modules/by-id/{}/recv", &module_id);
+  let key_expr = format!("{modman_evt_id}/modules/by-id/{}/recv", &module_id);
 
   match port_session
     .declare_publisher(&key_expr)

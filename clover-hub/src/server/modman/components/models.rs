@@ -28,16 +28,16 @@ pub trait CloverComponentTrait: Sized {
 /// Helper to dispatch self-test command to module hardware over Zenoh
 pub async fn run_module_self_test(
   session: &zenoh::Session,
+  modman_evt_id: &str,
   module_id: &str,
   component_id: &str,
 ) -> Result<(), anyhow::Error> {
-  use crate::server::modman::MODULE_EVT_ID;
   use carbon_fiber::comms::models::{BusMessage, RawContentMessage};
   use carbon_fiber::module::comms::CommsToModule;
   use std::time::Duration;
   use tracing::{debug, warn};
 
-  let key_expr = format!("{MODULE_EVT_ID}/modules/by-id/{module_id}/send");
+  let key_expr = format!("{modman_evt_id}/modules/by-id/{module_id}/send");
   let dispatch_bytes = postcard::to_allocvec(&CommsToModule::RunSelfTest)?;
   let raw = RawContentMessage {
     nonce: [0u8; 12],
@@ -84,11 +84,11 @@ pub async fn run_module_self_test(
 /// Helper to publish an [`carbon_fiber::alerts::models::components::AlertMessage`] for an alert component over Zenoh.
 pub async fn publish_component_alert(
   session: &zenoh::Session,
+  modman_evt_id: &str,
   component_id: &str,
   alert: &carbon_fiber::alerts::models::components::AlertMessage,
 ) -> Result<(), anyhow::Error> {
-  use crate::server::modman::MODULE_EVT_ID;
-  let key_expr = format!("{MODULE_EVT_ID}/components/by-id/{component_id}/alerts");
+  let key_expr = format!("{modman_evt_id}/components/by-id/{component_id}/alerts");
   let json = serde_json::to_string(alert)?;
   session
     .put(&key_expr, json)

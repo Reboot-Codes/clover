@@ -13,7 +13,7 @@ use tracing::{
 impl CloverComponentTrait for MovementComponent {
   async fn init(
     &mut self,
-    _store: Arc<ModManStore>,
+    store: Arc<ModManStore>,
     module_id: &str,
     component_id: &str,
     session: Arc<zenoh::Session>,
@@ -22,7 +22,7 @@ impl CloverComponentTrait for MovementComponent {
       "Initializing MovementComponent {component_id} on {module_id} with initial position: {:?}...",
       self.initial_position
     );
-    run_module_self_test(&session, module_id, component_id).await?;
+    run_module_self_test(&session, &store.evt_id(), module_id, component_id).await?;
     debug!("MovementComponent initialized successfully.");
     Ok(())
   }

@@ -1,4 +1,3 @@
-use super::MODULE_EVT_ID;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
@@ -9,9 +8,13 @@ use tracing::{
 };
 
 #[instrument(skip(ipc_token, ipc_session))]
-pub async fn handle_ipc(ipc_token: CancellationToken, ipc_session: Arc<zenoh::Session>) {
+pub async fn handle_ipc(
+  ipc_token: CancellationToken,
+  ipc_session: Arc<zenoh::Session>,
+  evt_id: String,
+) {
   let subscriber = ipc_session
-    .declare_subscriber(&format!("{MODULE_EVT_ID}/**"))
+    .declare_subscriber(&format!("{evt_id}/**"))
     .await
     .unwrap();
 

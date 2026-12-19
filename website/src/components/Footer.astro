@@ -1,0 +1,22 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const currentYear = new Date().getFullYear();
+---
+
+<Default />
+
+<footer class="custom-copyright">
+  <p>&copy; {currentYear} <a href="https://recorp.cc" target="_blank">ReCorp LLC</a>. All rights reserved.</p>
+</footer>
+
+<style>
+  .custom-copyright {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--sl-color-gray-5);
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-xs);
+    text-align: center;
+  }
+</style>

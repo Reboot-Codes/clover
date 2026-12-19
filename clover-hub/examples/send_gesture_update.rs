@@ -1,7 +1,9 @@
 //! Gesture Playback Command Example
 //!
 //! Controls gestures over the Zenoh message bus via:
-//!   `com/reboot-codes/clover/hub/modman/gestures/update`
+//!   `com/reboot-codes/clover/hub/{instance_id}/modman/gestures/update`
+//!
+//! Uses `CLOVER_INSTANCE_ID` env var if set, otherwise `*` (Zenoh wildcard).
 //!
 //! Commands:
 //!   Begin { name, priority, repeat }
@@ -46,9 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await
     .map_err(|e| anyhow!("Failed to open Zenoh session: {e}"))?;
 
-  let key_expr = "com/reboot-codes/clover/hub/modman/gestures/update";
+  let instance_id = env::var("CLOVER_INSTANCE_ID").unwrap_or_else(|_| "*".to_string());
+  let key_expr = format!("com/reboot-codes/clover/hub/{instance_id}/modman/gestures/update");
   let replies = session
-    .get(key_expr)
+    .get(&key_expr)
     .payload(payload_json)
     .await
     .map_err(|e| anyhow!("Query failed: {e}"))?;

@@ -1,0 +1,52 @@
+name: Build and Deploy Clover Website & Rustdocs
+
+on:
+  push:
+    branches:
+      - "main"
+  workflow_dispatch:
+
+concurrency:
+  group: "clover-web-deploy"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: docker
+    container:
+      image: rustlang/rust:nightly-bookworm
+      volumes:
+        # Host directory : Container directory : mode
+        - /var/www/clover.recorp.cc:/deploy:rw
+    steps:
+      - name: Install build & sync dependencies
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            ca-certificates curl unzip rsync pkg-config \
+            libturbojpeg0-dev libudev-dev libasound2-dev libsqlite3-dev \
+            clang cmake
+          curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.10"
+          echo "/root/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build workspace Rustdocs (external deps -> docs.rs)
+        run: |
+          rustup target add thumbv8m.main-none-eabihf
+          cargo doc --workspace --exclude blinkie --exclude two-phase-tail --no-deps
+          cargo doc -p blinkie --no-deps
+
+      - name: Install website dependencies & build Astro site
+        working-directory: website
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          mkdir -p ./dist/rust
+          rsync -aL ../target/doc/ ./dist/rust/
+
+      - name: Sync to Caddy Webroot
+        working-directory: website
+        run: |
+          # Sync output and ensure Caddy can read files (dirs 755, files 644)
+          rsync -av --delete --chmod=D755,F644 ./dist/ /deploy/

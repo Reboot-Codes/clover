@@ -122,7 +122,6 @@ use crate::server::modman::{
     gestures::GestureState,
     store::ModManStore,
   },
-  MODULE_EVT_ID,
 };
 
 /// Fixed 60 Hz gesture command generator loop.
@@ -157,7 +156,8 @@ pub async fn gesture_command_generator_manager(
   let mut ticker = interval(Duration::from_micros(16667));
   ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-  let status_key_expr = format!("{MODULE_EVT_ID}/gestures/status");
+  let evt_id = store.evt_id();
+  let status_key_expr = format!("{evt_id}/gestures/status");
   let status_publisher = match session.declare_publisher(&status_key_expr).await {
     Ok(p) => Some(p),
     Err(e) => {
@@ -176,6 +176,21 @@ pub async fn gesture_command_generator_manager(
         break;
       }
       _ = ticker.tick() => {
+        // Periodic memory trim every 300 ticks (~5s) to release unused heap pages to OS,
+        // including while idle with no active gestures.
+        #[cfg(target_os = "linux")]
+        {
+          static TICK_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          if TICK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
+            unsafe {
+              extern "C" {
+                fn malloc_trim(pad: usize) -> i32;
+              }
+              malloc_trim(0);
+            }
+          }
+        }
+
         let (fg_ids, bg_ids) = {
           let fg = store.foreground_gesture_priority.lock().await.clone();
           let bg = store.background_gesture_priority.lock().await.clone();
@@ -340,21 +355,7 @@ pub async fn gesture_command_generator_manager(
 
         // Dispatch outside locks to avoid holding Mutexes across async network calls
         for (mod_id, comp_idx, target, window_ms) in dispatches {
-          let _ = dispatch_target(&session, &mod_id, comp_idx, target, window_ms).await;
-        }
-
-        // Periodic memory trim every 300 ticks (~5s) to release unused heap pages to OS
-        #[cfg(target_os = "linux")]
-        {
-          static TICK_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-          if TICK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 300 == 0 {
-            unsafe {
-              extern "C" {
-                fn malloc_trim(pad: usize) -> i32;
-              }
-              malloc_trim(0);
-            }
-          }
+          let _ = dispatch_target(&session, &evt_id, &mod_id, comp_idx, target, window_ms).await;
         }
 
         // 4. Process completed gestures and transition to next state

@@ -15,7 +15,22 @@ use strum::VariantNames;
 
 pub trait DisplayComponent {}
 
-/// Wire payload envelope for compressed display frames streamed over Zenoh.
+/// Pixel/codec encoding used for a [`DisplayFrameEnvelope`] payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameEncoding {
+  /// Raw uncompressed 24-bit RGB byte buffer (`width * height * 3` bytes, row-major).
+  ///
+  /// Used for small actuator/matrix displays (e.g. 16x16 NeoPixels) where
+  /// compression overhead is unnecessary.
+  RawRgb,
+  /// Baseline JPEG compressed byte buffer encoded with `turbojpeg`.
+  ///
+  /// Used for Spanner viewports and larger displays up to 720p+.
+  Jpeg,
+}
+
+/// Wire payload envelope for display frames streamed over Zenoh.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DisplayFrameEnvelope {
   /// Monotonically increasing frame sequence counter.
@@ -26,8 +41,10 @@ pub struct DisplayFrameEnvelope {
   pub width: u16,
   /// Image pixel height.
   pub height: u16,
-  /// QOI-compressed RGBA image data bytes.
-  pub qoi_data: Vec<u8>,
+  /// Codec/format of [`DisplayFrameEnvelope::data`].
+  pub encoding: FrameEncoding,
+  /// Encoded frame bytes (`RawRgb` or `Jpeg`).
+  pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

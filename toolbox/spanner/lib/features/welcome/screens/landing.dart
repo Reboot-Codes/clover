@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:spanner/components/window_controls.dart';
+import 'package:spanner/services/clover_state.dart';
 
+/// Action card metadata shown on [LandingPage].
 class WelcomeAction {
   final IconData icon;
   final String label;
   final String description;
   final String path;
+  final bool enabled;
 
   const WelcomeAction({
     required this.icon,
     required this.label,
     required this.description,
     required this.path,
+    this.enabled = true,
   });
 }
 
@@ -20,14 +25,16 @@ const List<WelcomeAction> defaultWelcomeActions = [
   WelcomeAction(
     icon: Icons.add_box,
     label: "Build",
-    description: "Build a new Clover instance.",
+    description: "Build a new Clover instance (coming soon).",
     path: "/wizard",
+    enabled: false,
   ),
   WelcomeAction(
     icon: Icons.cloud,
     label: "Repo Management",
-    description: "View and edit known repositories.",
+    description: "View and edit known repositories (coming soon).",
     path: "/repo_manager",
+    enabled: false,
   ),
   WelcomeAction(
     icon: Icons.book,
@@ -67,17 +74,16 @@ class SubtleCardButton extends StatelessWidget {
   }
 }
 
-class LandingPage extends StatelessWidget {
+/// Entrypoint landing screen displaying locally saved instances and quick actions.
+class LandingPage extends ConsumerWidget {
   const LandingPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final bodyFontSize = theme.textTheme.bodyMedium?.fontSize ?? 14.0;
     final iconSize = (theme.iconTheme.size ?? 24.0) * 1.5;
-
-    // TODO: Replace with instance list
-    final List<String> mockInstances = ["f1tzs-fursuit", "f1tzs-dailywear"];
+    final savedInstancesAsync = ref.watch(savedInstancesProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -166,39 +172,86 @@ class LandingPage extends StatelessWidget {
 
                             const SizedBox(height: 8),
 
-                            if (mockInstances.isEmpty)
-                              const Padding(
-                                padding: .symmetric(vertical: 16.0),
-                                child: Text(
-                                  "No instances detected; build or connect to an existing one for it to show up here!",
-                                ),
-                              )
-                            else
-                              ...mockInstances.map(
-                                (instanceName) => SubtleCardButton(
-                                  child: Row(
-                                    children: [
-                                      const Icon(Icons.devices, size: 20),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Text(
-                                          instanceName,
-                                          style: const TextStyle(
-                                            fontWeight: .w500,
-                                          ),
-                                        ),
-                                      ),
-                                      const Icon(
-                                        Icons.arrow_forward_ios,
-                                        size: 14,
-                                      ),
-                                    ],
-                                  ),
-                                  onTap: () => context.push(
-                                    "/configurator/$instanceName",
-                                  ),
-                                ),
+                            savedInstancesAsync.when(
+                              loading: () => const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 16.0),
+                                child: LinearProgressIndicator(),
                               ),
+                              error: (e, _) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 16.0),
+                                child: Text("Failed to load saved instances: $e"),
+                              ),
+                              data: (savedInstances) {
+                                if (savedInstances.isEmpty) {
+                                  return const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 16.0),
+                                    child: Text(
+                                      "No instances saved yet; connect to an existing instance for it to show up here!",
+                                    ),
+                                  );
+                                }
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: savedInstances
+                                      .map(
+                                        (inst) => SubtleCardButton(
+                                          child: Row(
+                                            children: [
+                                              const Icon(Icons.devices, size: 20),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      inst.label,
+                                                      style: const TextStyle(
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      inst.endpoints.isEmpty
+                                                          ? "${inst.instanceId} (auto-scout)"
+                                                          : "${inst.instanceId} • ${inst.endpoints.join(', ')}",
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.grey,
+                                                      ),
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              IconButton(
+                                                icon: const Icon(Icons.delete_outline, size: 18),
+                                                tooltip: "Forget instance",
+                                                onPressed: () => ref
+                                                    .read(savedInstancesProvider.notifier)
+                                                    .removeInstance(inst.instanceId),
+                                              ),
+                                              const Icon(
+                                                Icons.arrow_forward_ios,
+                                                size: 14,
+                                              ),
+                                            ],
+                                          ),
+                                          onTap: () async {
+                                            await ref
+                                                .read(cloverSessionProvider.notifier)
+                                                .connect(
+                                                  instanceId: inst.instanceId,
+                                                  endpoints: inst.endpoints,
+                                                );
+                                            if (context.mounted) {
+                                              context.push("/configurator/${inst.instanceId}");
+                                            }
+                                          },
+                                        ),
+                                      )
+                                      .toList(),
+                                );
+                              },
+                            ),
 
                             const Divider(),
 
@@ -258,41 +311,50 @@ class LandingPage extends StatelessWidget {
                     children: defaultWelcomeActions.map((action) {
                       return SizedBox(
                         width: double.infinity,
-                        child: Card(
-                          clipBehavior: .hardEdge,
-                          margin: const EdgeInsets.only(bottom: 12.0),
-                          child: InkWell(
-                            onTap: () => context.push(action.path),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    action.icon,
-                                    size: theme.iconTheme.size ?? 24.0,
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: .start,
-                                      mainAxisSize: .min,
-                                      children: [
-                                        Text(
-                                          action.label,
-                                          style: const TextStyle(
-                                            fontWeight: .bold,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          action.description,
-                                          style: TextStyle(color: Colors.grey),
-                                        ),
-                                      ],
+                        child: Opacity(
+                          opacity: action.enabled ? 1.0 : 0.45,
+                          child: Card(
+                            clipBehavior: .hardEdge,
+                            margin: const EdgeInsets.only(bottom: 12.0),
+                            child: InkWell(
+                              onTap: action.enabled
+                                  ? () => context.push(action.path)
+                                  : null,
+                              child: Padding(
+                                padding: const EdgeInsets.all(16.0),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      action.icon,
+                                      size: theme.iconTheme.size ?? 24.0,
                                     ),
-                                  ),
-                                  const Icon(Icons.chevron_right),
-                                ],
+                                    const SizedBox(width: 16),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: .start,
+                                        mainAxisSize: .min,
+                                        children: [
+                                          Text(
+                                            action.label,
+                                            style: const TextStyle(
+                                              fontWeight: .bold,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            action.description,
+                                            style: const TextStyle(color: Colors.grey),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(
+                                      action.enabled
+                                          ? Icons.chevron_right
+                                          : Icons.lock_outline,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

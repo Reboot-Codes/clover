@@ -45,14 +45,14 @@ use zenoh_ext::{
 
 // TODO: Create application manifest schema/models
 
-pub const MODULE_EVT_ID: &str = "com/reboot-codes/clover/hub/appdaemon";
+pub const SERVICE_NAME: &str = "appdaemon";
 
 /// Primary service entrypoint for AppDaemon.
 ///
 /// Connects to Docker daemon, opens Zenoh session, and spawns application container supervisors.
 ///
 /// ### Zenoh Publishers
-/// - **Key Expression**: `com/reboot-codes/clover/server/appdaemon/status`
+/// - **Key Expression**: `com/reboot-codes/clover/hub/{instance_id}/appdaemon/status`
 /// - **Payload Format**: String status tokens (`"started"`, `"stopping"`)
 ///
 /// #### Payload Example
@@ -68,7 +68,11 @@ pub async fn appd_main(
 ) {
   info!("Starting AppDaemon...");
 
-  let docker_path = store.config.lock().await.docker_daemon.clone();
+  let (docker_path, instance_id) = {
+    let cfg = store.config.lock().await;
+    (cfg.docker_daemon.clone(), cfg.instance_id.clone())
+  };
+  let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
   // TODO: Move to parameterized config from store!
   match Docker::connect_with_unix(&docker_path, 120, API_DEFAULT_VERSION) {
     Ok(docker_conn) => {
@@ -95,7 +99,7 @@ pub async fn appd_main(
               debug!("Connected to Zenoh!");
 
               let status_publisher = session
-                .declare_publisher(format!("{MODULE_EVT_ID}/status"))
+                .declare_publisher(format!("{evt_id}/status"))
                 .cache(CacheConfig::default().max_samples(1))
                 .await
                 .unwrap();

@@ -1,14 +1,15 @@
 //! # CAN 2.0 Display Blitter
 //!
-//! Subscribes to compressed QOI frame streams published by Bevy's offscreen renderer over Zenoh,
-//! decompresses them into 16-bit RGB565 buffers, computes dirty bounding rectangles between
-//! consecutive frames, and packages changed pixel data into 32-byte CAN 2.0 [`ComponentTarget::DisplayBlitChunk`]
-//! frames transmitted across ISO-TP to adopted hardware modules.
+//! Subscribes to display frame streams (`RawRgb` or TurboJPEG) published by Bevy's offscreen
+//! renderer over Zenoh, decodes them into 16-bit RGB565 buffers, computes dirty bounding
+//! rectangles between consecutive frames, and packages changed pixel data into 32-byte CAN 2.0
+//! [`ComponentTarget::DisplayBlitChunk`] frames transmitted across ISO-TP to adopted hardware
+//! modules.
 //!
 //! ## Zenoh Dependencies
-//! - `com/reboot-codes/clover/hub/modman/components/by-id/{display_id}/display/frame`:
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/components/by-id/{display_id}/display/frame`:
 //!   - **Upstream Provider**: [`crate::server::renderer::system_ui::systems::displays::display_registrar`]
-//!   - **Rationale**: Consumes QOI display frames rendered by SystemUI to stream onto physical CAN hardware displays.
+//!   - **Rationale**: Consumes display frames rendered by SystemUI to stream onto physical CAN hardware displays.
 
 use std::{
   sync::Arc,
@@ -29,6 +30,7 @@ use crate::server::modman::{
   components::video::displays::models::{
     ConnectionType,
     DisplayFrameEnvelope,
+    FrameEncoding,
   },
   gestures::command_generator::dispatch_target,
   models::{
@@ -52,6 +54,36 @@ pub fn rgba_buffer_to_rgb565(rgba: &[u8]) -> Vec<u16> {
     .chunks_exact(4)
     .map(|chunk| rgba8_to_rgb565(chunk[0], chunk[1], chunk[2]))
     .collect()
+}
+
+/// Converts a raw 24-bit RGB buffer into a Vec of RGB565 pixels.
+pub fn rgb_buffer_to_rgb565(rgb: &[u8]) -> Vec<u16> {
+  rgb
+    .chunks_exact(3)
+    .map(|chunk| rgba8_to_rgb565(chunk[0], chunk[1], chunk[2]))
+    .collect()
+}
+
+/// Decodes a [`DisplayFrameEnvelope`] payload into 16-bit RGB565 pixels.
+fn decode_envelope_to_rgb565(envelope: &DisplayFrameEnvelope) -> Result<Vec<u16>, String> {
+  match envelope.encoding {
+    FrameEncoding::RawRgb => {
+      let expected_len = (envelope.width as usize) * (envelope.height as usize) * 3;
+      if envelope.data.len() != expected_len {
+        return Err(format!(
+          "RawRgb buffer size mismatch: got {}, expected {}",
+          envelope.data.len(),
+          expected_len
+        ));
+      }
+      Ok(rgb_buffer_to_rgb565(&envelope.data))
+    }
+    FrameEncoding::Jpeg => {
+      let image: turbojpeg::Image<Vec<u8>> = turbojpeg::decompress(&envelope.data, turbojpeg::PixelFormat::RGB)
+        .map_err(|e| format!("TurboJPEG decode failed: {e}"))?;
+      Ok(rgb_buffer_to_rgb565(&image.pixels))
+    }
+  }
 }
 
 /// Minimal bounding rectangle enclosing modified pixels between two frames.
@@ -250,10 +282,11 @@ pub async fn can_display_blitter(
     let token_clone = cancellation_token.clone();
     let mod_id = module_id.clone();
     let display_id = comp_id.clone();
+    let evt_id = store.evt_id();
 
     tokio::task::spawn(async move {
       let topic = format!(
-        "com/reboot-codes/clover/hub/modman/components/by-id/{display_id}/display/frame"
+        "{evt_id}/components/by-id/{display_id}/display/frame"
       );
 
       match session_clone.declare_subscriber(&topic).await {
@@ -272,9 +305,8 @@ pub async fn can_display_blitter(
                         let w = envelope.width as usize;
                         let h = envelope.height as usize;
 
-                        match qoi::decode_to_vec(&envelope.qoi_data) {
-                          Ok((_header, raw_rgba)) => {
-                            let curr_frame = rgba_buffer_to_rgb565(&raw_rgba);
+                        match decode_envelope_to_rgb565(&envelope) {
+                          Ok(curr_frame) => {
                             if let Some(dirty_rect) = compute_dirty_rect(&curr_frame, &prev_frame, w, h) {
                               let chunks = generate_blit_chunks(&curr_frame, w, h, dirty_rect);
                               debug!(
@@ -289,6 +321,7 @@ pub async fn can_display_blitter(
                                 }
                                 if let Err(e) = dispatch_target(
                                   &session_clone,
+                                  &evt_id,
                                   &mod_id,
                                   comp_idx,
                                   chunk,
@@ -304,7 +337,7 @@ pub async fn can_display_blitter(
                             }
                           }
                           Err(e) => {
-                            error!("Failed to decode QOI frame for display {display_id}: {e}");
+                            error!("Failed to decode display frame for display {display_id}: {e}");
                           }
                         }
                       }
@@ -465,30 +498,55 @@ mod tests {
   }
 
   #[test]
-  fn test_qoi_envelope_roundtrip() {
-    let w = 8u16;
-    let h = 8u16;
-    let mut raw_rgba = Vec::with_capacity((w * h * 4) as usize);
+  fn test_display_frame_envelope_roundtrip() {
+    let w = 16u16;
+    let h = 16u16;
+    let mut raw_rgb = Vec::with_capacity((w * h * 3) as usize);
     for _ in 0..(w * h) {
-      raw_rgba.extend_from_slice(&[255, 128, 64, 255]);
+      raw_rgb.extend_from_slice(&[255, 128, 64]);
     }
 
-    let qoi_bytes = qoi::encode_to_vec(&raw_rgba, w as u32, h as u32).unwrap();
-    let envelope = DisplayFrameEnvelope {
+    // RawRgb path (e.g. 16x16 NeoPixel matrix)
+    let raw_envelope = DisplayFrameEnvelope {
       seq: 42,
       timestamp_ms: 123456789,
       width: w,
       height: h,
-      qoi_data: qoi_bytes,
+      encoding: FrameEncoding::RawRgb,
+      data: raw_rgb.clone(),
     };
 
-    let json = serde_json::to_string(&envelope).unwrap();
+    let json = serde_json::to_string(&raw_envelope).unwrap();
     let deserialized: DisplayFrameEnvelope = serde_json::from_str(&json).unwrap();
     assert_eq!(deserialized.seq, 42);
-    assert_eq!(deserialized.width, w);
-    assert_eq!(deserialized.height, h);
+    assert_eq!(deserialized.encoding, FrameEncoding::RawRgb);
+    let decoded_565 = decode_envelope_to_rgb565(&deserialized).unwrap();
+    assert_eq!(decoded_565.len(), (w * h) as usize);
 
-    let (_header, decoded_rgba) = qoi::decode_to_vec(&deserialized.qoi_data).unwrap();
-    assert_eq!(decoded_rgba, raw_rgba);
+    // TurboJPEG path (larger displays / Spanner viewport)
+    let img = turbojpeg::Image {
+      pixels: raw_rgb.as_slice(),
+      width: w as usize,
+      pitch: (w as usize) * 3,
+      height: h as usize,
+      format: turbojpeg::PixelFormat::RGB,
+    };
+    let jpeg_bytes = turbojpeg::compress(img, 90, turbojpeg::Subsamp::Sub2x2)
+      .unwrap()
+      .to_vec();
+    let jpeg_envelope = DisplayFrameEnvelope {
+      seq: 43,
+      timestamp_ms: 123456790,
+      width: w,
+      height: h,
+      encoding: FrameEncoding::Jpeg,
+      data: jpeg_bytes,
+    };
+
+    let jpeg_json = serde_json::to_string(&jpeg_envelope).unwrap();
+    let jpeg_deserialized: DisplayFrameEnvelope = serde_json::from_str(&jpeg_json).unwrap();
+    assert_eq!(jpeg_deserialized.encoding, FrameEncoding::Jpeg);
+    let jpeg_decoded_565 = decode_envelope_to_rgb565(&jpeg_deserialized).unwrap();
+    assert_eq!(jpeg_decoded_565.len(), (w * h) as usize);
   }
 }

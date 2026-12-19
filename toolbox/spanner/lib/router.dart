@@ -10,9 +10,11 @@ import 'package:spanner/features/settings/screens/categories.dart';
 // Configurator
 import 'package:spanner/features/configurator/components/shell.dart';
 import 'package:spanner/features/configurator/screens/overview.dart';
+import 'package:spanner/features/configurator/screens/modules/detail.dart';
 import 'package:spanner/features/configurator/screens/modules/overview.dart';
 import 'package:spanner/features/configurator/screens/gestures/quick_settings.dart';
 import 'package:spanner/features/configurator/screens/apps/apps_list.dart';
+import 'package:spanner/features/configurator/screens/remote/system_ui_remote.dart';
 import 'package:spanner/features/configurator/screens/repos/repo_list.dart';
 
 // Repository Manager
@@ -59,6 +61,14 @@ final router = GoRouter(
                   path: '/modules',
                   builder: (context, state) =>
                       const ConfiguratorModulesOverview(),
+                  routes: [
+                    GoRoute(
+                      path: ':moduleId',
+                      builder: (context, state) => ModuleDetailScreen(
+                        moduleId: state.pathParameters['moduleId']!,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -83,6 +93,14 @@ final router = GoRouter(
                 GoRoute(
                   path: '/repos',
                   builder: (context, state) => const RepoList(),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/remote',
+                  builder: (context, state) => const SystemUiRemoteScreen(),
                 ),
               ],
             ),

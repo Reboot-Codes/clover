@@ -37,8 +37,6 @@ uart = ["dep:serialport", "dep:tokio-serial"]
 
 [dependencies]
 # CLI
-ratatui = "0.30.0"
-tui-logger = { version = "0.18.2", features = ["tracing-support"] }
 clap = { version = "4.5.4", features = ["derive"] }
 
 # Debugging Tools
@@ -94,10 +92,11 @@ sqlx = { workspace = true }
 
 # SystemUI
 bevy = { workspace = true }
-qoi = "0.4.1"
+turbojpeg = { version = "1.3", default-features = false, features = ["pkg-config"] }
 sensor_fusion = { workspace = true }
 
-# Busses
+# Busses & Shared Schemas
+carbon-composition = { workspace = true }
 carbon_fiber = { workspace = true, features = ["std"] }
 can-iso-tp = { workspace = true, optional = true }
 linux-socketcan-iso-tp = { version = "0.1.3", optional = true, features = ["tokio"] }

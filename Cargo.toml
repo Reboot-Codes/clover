@@ -6,6 +6,7 @@ resolver = "2"
 members = [
   "clover-hub",
   "clover-hub-macros",
+  "toolbox/carbon-composition",
   "toolbox/carbon-steel",
   "core/libs/tesseract",
   "core/libs/carbon-fiber",
@@ -23,6 +24,7 @@ opt-level = 2
 [workspace.dependencies]
 
 # Workspace packages
+carbon-composition = { path = "./toolbox/carbon-composition" }
 carbon_fiber = { path = "./core/libs/carbon-fiber" }
 tesseract = { path = "./core/libs/tesseract" }
 carbon_steel = { path = "./toolbox/carbon-steel" }

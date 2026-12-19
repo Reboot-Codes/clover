@@ -302,7 +302,27 @@ pub async fn init_module(
     );
   }
 
+  publish_module_status(store, session.as_ref(), &id, initialized_module).await;
+
   (initialized_module, initialized_module_components)
+}
+
+/// Publishes a lightweight module initialization status update to
+/// `com/reboot-codes/clover/hub/{instance_id}/modman/modules/{id}/status`.
+async fn publish_module_status(
+  store: &ModManStore,
+  session: &zenoh::Session,
+  id: &str,
+  initialized: bool,
+) {
+  let instance_id = store.config.lock().await.instance_id.clone();
+  let key = format!("com/reboot-codes/clover/hub/{instance_id}/modman/modules/{id}/status");
+  let payload = serde_json::json!({
+    "id": id,
+    "initialized": initialized,
+  })
+  .to_string();
+  let _ = session.put(&key, payload).await;
 }
 
 #[instrument(skip(store, session))]
@@ -498,6 +518,8 @@ pub async fn deinit_module(
       id.clone()
     );
   }
+
+  publish_module_status(store, session.as_ref(), &id, initialized_module).await;
 
   (!initialized_module, deinitialized_module_components)
 }

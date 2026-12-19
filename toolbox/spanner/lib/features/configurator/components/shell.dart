@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:spanner/components/window_controls.dart';
+import 'package:spanner/services/clover_state.dart';
 
 class NavDestinationConfig {
   final String id; // Unique identifier for reordering/keys
@@ -48,12 +50,17 @@ const List<NavDestinationConfig> defaultNavDestinations = [
     icon: Icons.cloud_outlined,
     selectedIcon: Icons.cloud,
   ),
+  NavDestinationConfig(
+    id: 'remote',
+    label: 'Remote',
+    icon: Icons.gamepad_outlined,
+    selectedIcon: Icons.gamepad,
+  ),
 ];
 
-class ConfiguratorShell extends StatelessWidget {
+/// Shell layout wrapping Configurator tabs with responsive navigation and AppBar actions.
+class ConfiguratorShell extends ConsumerWidget {
   final StatefulNavigationShell navigationShell;
-  // TODO: Store the order of navbar destinations in settings
-  final List<NavDestinationConfig> activeDestinations = defaultNavDestinations;
 
   const ConfiguratorShell({super.key, required this.navigationShell});
 
@@ -65,8 +72,10 @@ class ConfiguratorShell extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final int selectedIndex = navigationShell.currentIndex;
+    final bool isEditingDashboard = ref.watch(dashboardEditModeProvider);
+    const List<NavDestinationConfig> activeDestinations = defaultNavDestinations;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -75,19 +84,31 @@ class ConfiguratorShell extends StatelessWidget {
         return Scaffold(
           appBar: AppBar(
             leading: BackButton(onPressed: () => context.go("/")),
-            title: Text("Spanner"),
+            title: const Text("Spanner"),
             actions: [
+              if (selectedIndex == 0)
+                IconButton(
+                  icon: Icon(
+                    isEditingDashboard ? Icons.check : Icons.edit_outlined,
+                  ),
+                  tooltip: isEditingDashboard
+                      ? "Finish editing dashboard"
+                      : "Edit dashboard layout",
+                  onPressed: () {
+                    ref.read(dashboardEditModeProvider.notifier).toggle();
+                  },
+                ),
               Container(
-                padding: EdgeInsetsGeometry.only(right: 6.0),
+                padding: const EdgeInsets.only(right: 6.0),
                 child: IconButton(
-                  icon: Icon(Icons.settings_outlined),
+                  icon: const Icon(Icons.settings_outlined),
                   tooltip: "Settings",
                   onPressed: () {
                     context.push("/settings");
                   },
                 ),
               ),
-              WindowControls(),
+              const WindowControls(),
             ],
           ),
           bottomNavigationBar: isSmall

@@ -18,12 +18,9 @@ use tracing::{
 };
 
 use crate::server::{
-  modman::{
-    models::{
-      components::CloverComponent,
-      store::ModManStore,
-    },
-    MODULE_EVT_ID,
+  modman::models::{
+    components::CloverComponent,
+    store::ModManStore,
   },
   renderer::system_ui::AnyDisplayComponent,
 };
@@ -62,7 +59,8 @@ pub async fn display_queryable(
   session: Arc<zenoh::Session>,
   cancellation_token: CancellationToken,
 ) {
-  let key_expr = format!("{MODULE_EVT_ID}/components/by-type/video/displays/all");
+  let evt_id = store.evt_id();
+  let key_expr = format!("{evt_id}/components/by-type/video/displays/all");
 
   let queryable = session.declare_queryable(&key_expr).await.unwrap();
 

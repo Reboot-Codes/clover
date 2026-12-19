@@ -32,10 +32,7 @@ pub mod system_ui;
 
 
 use self::system_ui::system_ui_main;
-use crate::server::{
-  modman::MODULE_EVT_ID as MODMAN_EVT_ID,
-  renderer::ipc::handle_ipc,
-};
+use crate::server::renderer::ipc::handle_ipc;
 use crate::utils::{
   configure_zenoh,
   RecvSync,
@@ -65,8 +62,8 @@ use zenoh_ext::{
 
 use super::warehouse::config::models::Config;
 
-/// Zenoh base topic key expression for renderer service events and commands.
-pub const MODULE_EVT_ID: &str = "com/reboot-codes/clover/hub/renderer";
+/// Service name used to construct the instance-scoped Zenoh prefix.
+pub const SERVICE_NAME: &str = "renderer";
 
 /// Shared state store passed to the renderer service.
 #[derive(Debug, Clone)]
@@ -122,6 +119,13 @@ pub async fn renderer_main(
 ) {
   info!("Starting Renderer...");
 
+  let (instance_id, focus_timeout_secs) = {
+    let cfg = store.config.lock().await;
+    (cfg.instance_id.clone(), cfg.renderer.focus_timeout_secs)
+  };
+  let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
+  let modman_evt_id = crate::server::service_evt_id(&instance_id, "modman");
+
   let endpoint = format!("[\"tcp/localhost:{port}\"]");
   let config_ret = configure_zenoh(vec![
     ("connect/endpoints", &endpoint),
@@ -142,21 +146,30 @@ pub async fn renderer_main(
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
-            .declare_publisher(format!("{MODULE_EVT_ID}/status"))
+            .declare_publisher(format!("{evt_id}/status"))
             .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();
 
+          let (input_tx, input_rx) = std::sync::mpsc::channel();
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
-          let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session));
+          let ipc_handle = tokio::task::spawn(handle_ipc(
+            ipc_token,
+            ipc_session,
+            instance_id.clone(),
+            input_tx,
+          ));
 
           let display_registration_queue = Arc::new(StdMutex::new(queue![]));
           let event_loop_proxy = Arc::new(StdMutex::new(None));
 
           let (bevy_cancel_tx, bevy_cancel_rx) = std::sync::mpsc::channel();
           let system_ui_ipc = SystemUIIPC {
+            instance_id: instance_id.clone(),
             exit_channel: RecvSync(bevy_cancel_rx),
+            input_channel: RecvSync(input_rx),
+            focus_timeout: std::time::Duration::from_secs(focus_timeout_secs),
             event_loop_proxy: event_loop_proxy.clone(),
             display_registration_queue: display_registration_queue.clone(),
             zenoh_session: session.clone(),
@@ -185,7 +198,7 @@ pub async fn renderer_main(
               debug!("Waiting for ModMan to be ready...");
 
               let modman_status_subscriber = init_session
-                .declare_subscriber(format!("{MODMAN_EVT_ID}/status"))
+                .declare_subscriber(format!("{modman_evt_id}/status"))
                 .history(HistoryConfig::default().detect_late_publishers())
                 .recovery(RecoveryConfig::default().heartbeat())
                 .await
@@ -212,7 +225,7 @@ pub async fn renderer_main(
                   }
                   Err(_) => {
                     debug!("Timed out waiting for ModMan status, querying cache directly...");
-                    match init_session.get(format!("{MODMAN_EVT_ID}/status")).await {
+                    match init_session.get(format!("{modman_evt_id}/status")).await {
                       Ok(replies) => {
                         if let Ok(reply) = replies.recv_async().await {
                           if let Ok(sample) = reply.into_result() {
@@ -251,7 +264,7 @@ pub async fn renderer_main(
               let displays_payload = loop {
                 match init_session
                   .get(format!(
-                    "{MODMAN_EVT_ID}/components/by-type/video/displays/all"
+                    "{modman_evt_id}/components/by-type/video/displays/all"
                   ))
                   .await
                 {
