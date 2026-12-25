@@ -161,15 +161,6 @@ class LandingPage extends ConsumerWidget {
                                                 ],
                                               ),
                                             ),
-                                            FilledButton.tonalIcon(
-                                              onPressed: () => showPairingQrDialog(
-                                                context,
-                                                ref,
-                                                navigateOnSuccess: true,
-                                              ),
-                                              icon: const Icon(Icons.qr_code_scanner, size: 18),
-                                              label: const Text("Scan QR"),
-                                            ),
                                           ],
                                         ),
                                       ],
@@ -188,13 +179,19 @@ class LandingPage extends ConsumerWidget {
                                 child: LinearProgressIndicator(),
                               ),
                               error: (e, _) => Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 16.0),
-                                child: Text("Failed to load saved instances: $e"),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16.0,
+                                ),
+                                child: Text(
+                                  "Failed to load saved instances: $e",
+                                ),
                               ),
                               data: (savedInstances) {
                                 if (savedInstances.isEmpty) {
                                   return const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 16.0),
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: 16.0,
+                                    ),
                                     child: Text(
                                       "No instances saved yet; connect to an existing instance for it to show up here!",
                                     ),
@@ -207,16 +204,21 @@ class LandingPage extends ConsumerWidget {
                                         (inst) => SubtleCardButton(
                                           child: Row(
                                             children: [
-                                              const Icon(Icons.devices, size: 20),
+                                              const Icon(
+                                                Icons.devices,
+                                                size: 20,
+                                              ),
                                               const SizedBox(width: 12),
                                               Expanded(
                                                 child: Column(
-                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
                                                   children: [
                                                     Text(
                                                       inst.label,
                                                       style: const TextStyle(
-                                                        fontWeight: FontWeight.w600,
+                                                        fontWeight:
+                                                            FontWeight.w600,
                                                       ),
                                                     ),
                                                     Text(
@@ -227,17 +229,26 @@ class LandingPage extends ConsumerWidget {
                                                         fontSize: 12,
                                                         color: Colors.grey,
                                                       ),
-                                                      overflow: TextOverflow.ellipsis,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                     ),
                                                   ],
                                                 ),
                                               ),
                                               IconButton(
-                                                icon: const Icon(Icons.delete_outline, size: 18),
+                                                icon: const Icon(
+                                                  Icons.delete_outline,
+                                                  size: 18,
+                                                ),
                                                 tooltip: "Forget instance",
                                                 onPressed: () => ref
-                                                    .read(savedInstancesProvider.notifier)
-                                                    .removeInstance(inst.instanceId),
+                                                    .read(
+                                                      savedInstancesProvider
+                                                          .notifier,
+                                                    )
+                                                    .removeInstance(
+                                                      inst.instanceId,
+                                                    ),
                                               ),
                                               const Icon(
                                                 Icons.arrow_forward_ios,
@@ -247,13 +258,18 @@ class LandingPage extends ConsumerWidget {
                                           ),
                                           onTap: () async {
                                             await ref
-                                                .read(cloverSessionProvider.notifier)
+                                                .read(
+                                                  cloverSessionProvider
+                                                      .notifier,
+                                                )
                                                 .connect(
                                                   instanceId: inst.instanceId,
                                                   endpoints: inst.endpoints,
                                                 );
                                             if (context.mounted) {
-                                              context.push("/configurator/${inst.instanceId}");
+                                              context.push(
+                                                "/configurator/${inst.instanceId}",
+                                              );
                                             }
                                           },
                                         ),
@@ -268,52 +284,69 @@ class LandingPage extends ConsumerWidget {
                             SubtleCardButton(
                               child: Row(
                                 children: [
+                                  Icon(Icons.qr_code_scanner, size: iconSize),
+                                  const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
                                       mainAxisSize: .min,
                                       crossAxisAlignment: .start,
                                       children: [
-                                        Row(
-                                          children: [
-                                            Icon(Icons.link, size: iconSize),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisSize: .min,
-                                                crossAxisAlignment: .start,
-                                                children: [
-                                                  Text(
-                                                    "Connect",
-                                                    style: TextStyle(
-                                                      fontWeight: .bold,
-                                                      fontSize:
-                                                          bodyFontSize * 1.25,
-                                                    ),
-                                                  ),
-                                                  Text(
-                                                    "Search for a new instance to connect to.",
-                                                    style: TextStyle(
-                                                      color: Colors.grey,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            FilledButton.tonalIcon(
-                                              onPressed: () => showPairingQrDialog(
-                                                context,
-                                                ref,
-                                                navigateOnSuccess: true,
-                                              ),
-                                              icon: const Icon(Icons.qr_code_scanner, size: 18),
-                                              label: const Text("Scan QR"),
-                                            ),
-                                          ],
+                                        Text(
+                                          "Quick Connect",
+                                          style: TextStyle(
+                                            fontWeight: .bold,
+                                            fontSize: bodyFontSize * 1.25,
+                                          ),
+                                        ),
+                                        const Text(
+                                          "Connect using a QR code.",
+                                          style: TextStyle(
+                                            color: Colors.grey,
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
                                   const Icon(Icons.arrow_forward_ios, size: 14),
+                                ],
+                              ),
+                              onTap: () => showPairingQrDialog(
+                                context,
+                                ref,
+                                navigateOnSuccess: true,
+                              ),
+                            ),
+
+                            const SizedBox(height: 8),
+
+                            SubtleCardButton(
+                              child: Row(
+                                children: [
+                                  Icon(Icons.link, size: iconSize * 0.78),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: .min,
+                                      crossAxisAlignment: .start,
+                                      children: [
+                                        Text(
+                                          "Connect",
+                                          style: TextStyle(
+                                            fontWeight: .w600,
+                                            fontSize: bodyFontSize * 0.95,
+                                          ),
+                                        ),
+                                        Text(
+                                          "Specify connection parameters manually",
+                                          style: TextStyle(
+                                            color: Colors.grey,
+                                            fontSize: bodyFontSize * 0.85,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_forward_ios, size: 12),
                                 ],
                               ),
                               onTap: () =>
@@ -362,7 +395,9 @@ class LandingPage extends ConsumerWidget {
                                           const SizedBox(height: 4),
                                           Text(
                                             action.description,
-                                            style: const TextStyle(color: Colors.grey),
+                                            style: const TextStyle(
+                                              color: Colors.grey,
+                                            ),
                                           ),
                                         ],
                                       ),

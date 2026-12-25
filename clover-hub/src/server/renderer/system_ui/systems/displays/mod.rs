@@ -103,6 +103,8 @@ pub struct ProxiedDisplayTarget {
   pub unpadded_buffer: Vec<u8>,
   /// Reusable pre-allocated buffer for raw 24-bit RGB pixels on small displays.
   pub rgb_buffer: Vec<u8>,
+  /// Reusable pre-allocated scratch buffer for TurboJPEG output.
+  pub jpeg_buffer: Vec<u8>,
 }
 
 /// Ingests display registration requests from [`SystemUIIPC::display_registration_queue`]
@@ -366,8 +368,21 @@ pub fn display_registrar(
               let frame_sender = Some(frame_tx);
               let unpadded_buffer = Vec::with_capacity((width as usize) * (height as usize) * 4);
               let rgb_buffer = Vec::with_capacity((width as usize) * (height as usize) * 3);
+              let jpeg_buffer = if (width as usize) * (height as usize) > 65_536 {
+                let buf_len = turbojpeg::compressed_buf_len(
+                  width as usize,
+                  height as usize,
+                  turbojpeg::Subsamp::None,
+                )
+                .unwrap_or((width as usize) * (height as usize) * 3);
+                vec![0u8; buf_len]
+              } else {
+                Vec::new()
+              };
 
               // Spawn persistent tracking entity for offscreen render-to-texture display
+              // with a persistent Readback component so GpuReadbackBufferPool reuses its
+              // staging buffer without churning wgpu::Buffer allocations or entities.
               commands
                 .spawn((
                   ProxiedDisplayTarget {
@@ -383,9 +398,12 @@ pub fn display_registrar(
                     frame_sender,
                     unpadded_buffer,
                     rgb_buffer,
+                    jpeg_buffer,
                   },
+                  Readback::texture(image_handle.clone()),
                   layer.clone(),
-                ));
+                ))
+                .observe(on_display_readback_complete);
 
               #[cfg(feature = "compositor")]
               if is_mirrored {
@@ -470,46 +488,35 @@ pub fn display_registrar(
   }
 }
 
-/// Periodically spawns transient, one-off GPU readback requests for proxied displays at their target framerate.
+/// Arms frame-paced readback publication for proxied displays at their target framerate.
 pub fn trigger_display_readbacks(
   time: Res<Time>,
-  mut query: Query<(Entity, &mut ProxiedDisplayTarget)>,
-  mut commands: Commands,
+  mut query: Query<&mut ProxiedDisplayTarget>,
 ) {
-  for (entity, mut proxy) in &mut query {
+  for mut proxy in &mut query {
     if proxy.frame_sender.is_none() {
       continue;
     }
     proxy.timer.tick(time.delta());
-    if proxy.timer.just_finished() && !proxy.pending_readback {
+    if proxy.timer.just_finished() {
       proxy.pending_readback = true;
-      commands
-        .spawn((
-          Readback::texture(proxy.image_handle.clone()),
-          DisplayReadbackTag { target: entity },
-        ))
-        .observe(on_display_readback_complete);
     }
   }
 }
 
-/// Handles completion of a one-off GPU texture readback, encodes QOI, publishes to Zenoh, and despawns the transient readback entity.
+/// Handles completion of a persistent GPU texture readback, encodes RGB/JPEG, and publishes to Zenoh when paced.
 pub fn on_display_readback_complete(
   trigger: Trigger<ReadbackComplete>,
-  tag_query: Query<&DisplayReadbackTag>,
   mut display_query: Query<&mut ProxiedDisplayTarget>,
-  mut commands: Commands,
 ) {
-  let transient_entity = trigger.target();
-  commands.entity(transient_entity).despawn();
-
-  let Ok(tag) = tag_query.get(transient_entity) else {
-    return;
-  };
-  let Ok(mut proxy) = display_query.get_mut(tag.target) else {
+  let target_entity = trigger.target();
+  let Ok(mut proxy) = display_query.get_mut(target_entity) else {
     return;
   };
 
+  if !proxy.pending_readback && proxy.seq > 0 {
+    return;
+  }
   proxy.pending_readback = false;
 
   let ProxiedDisplayTarget {
@@ -519,6 +526,7 @@ pub fn on_display_readback_complete(
     ref mut seq,
     ref mut unpadded_buffer,
     ref mut rgb_buffer,
+    ref mut jpeg_buffer,
     ref frame_sender,
     ..
   } = *proxy;
@@ -572,6 +580,10 @@ pub fn on_display_readback_complete(
     }
     Ok((FrameEncoding::RawRgb, rgb_buffer.clone()))
   } else {
+    thread_local! {
+      static JPEG_COMPRESSOR: std::cell::RefCell<Option<turbojpeg::Compressor>> =
+        const { std::cell::RefCell::new(None) };
+    }
     let image = turbojpeg::Image {
       pixels: src_slice,
       width: width_usize,
@@ -579,8 +591,24 @@ pub fn on_display_readback_complete(
       height: height_usize,
       format: turbojpeg::PixelFormat::RGBA,
     };
-    turbojpeg::compress(image, 95, turbojpeg::Subsamp::None)
-      .map(|buf| (FrameEncoding::Jpeg, buf.to_vec()))
+    JPEG_COMPRESSOR.with(|cell| {
+      let mut slot = cell.borrow_mut();
+      if slot.is_none() {
+        if let Ok(mut comp) = turbojpeg::Compressor::new() {
+          let _ = comp.set_quality(95);
+          let _ = comp.set_subsamp(turbojpeg::Subsamp::None);
+          *slot = Some(comp);
+        }
+      }
+      if let Some(compressor) = slot.as_mut() {
+        compressor
+          .compress_to_slice(image, jpeg_buffer.as_mut_slice())
+          .map(|len| (FrameEncoding::Jpeg, jpeg_buffer[..len].to_vec()))
+      } else {
+        turbojpeg::compress(image, 95, turbojpeg::Subsamp::None)
+          .map(|buf| (FrameEncoding::Jpeg, buf.to_vec()))
+      }
+    })
   };
 
   match encoded {

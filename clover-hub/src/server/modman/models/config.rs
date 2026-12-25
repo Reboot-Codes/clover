@@ -93,8 +93,8 @@ impl Default for ModManConfig {
           },
           CloverComponent::PhysicalDisplayComponent(PhysicalDisplayComponent {
             resolution: VideoResolution {
-              width: NonZero::new(128).unwrap(),
-              height: NonZero::new(64).unwrap(),
+              width: NonZero::new(1024).unwrap(),
+              height: NonZero::new(786).unwrap(),
             },
             size: DisplaySize {
               height: Some(0.96),

@@ -32,8 +32,68 @@ use canvas::CanvasView;
 use compose::ComposeView;
 use stream::StreamView;
 
-/// Height in logical pixels reserved for the Status Bar on `internal: true` displays.
+/// Height in logical pixels reserved for the Status Bar on compact `internal: true` displays.
 pub const STATUS_BAR_HEIGHT: f32 = 16.0;
+
+/// Returns the status bar height appropriate for a display's dimensions.
+pub fn status_bar_height_for_display(width: f32, height: f32) -> f32 {
+  if width <= 320.0 || height <= 240.0 {
+    STATUS_BAR_HEIGHT
+  } else {
+    32.0
+  }
+}
+
+/// Embedded fonts for SystemUI displays: pixel-grid font for compact displays
+/// and crisp monospace font for high-resolution displays.
+#[derive(Resource, Debug, Clone)]
+pub struct SystemUiFonts {
+  /// Pixel-grid UI font (`Silkscreen-Regular.ttf`) paired with `FontSmoothing::None`.
+  pub pixel_font: Handle<Font>,
+  /// High-resolution monospace UI font (`JetBrainsMono-Regular.ttf`).
+  pub regular_font: Handle<Font>,
+}
+
+impl SystemUiFonts {
+  /// Returns `(font_handle, font_smoothing)` appropriate for a display viewport.
+  ///
+  /// Compact displays (`width <= 320 || height <= 240`) use the pixel-grid
+  /// font with `FontSmoothing::None` to avoid blurry anti-aliasing; larger
+  /// displays use `regular_font` with `FontSmoothing::AntiAliased`.
+  pub fn text_style_for_viewport(
+    &self,
+    viewport: &ContentViewport,
+  ) -> (Handle<Font>, bevy::text::FontSmoothing) {
+    if viewport.width <= 320.0 || viewport.height <= 240.0 {
+      (self.pixel_font.clone(), bevy::text::FontSmoothing::None)
+    } else {
+      (
+        self.regular_font.clone(),
+        bevy::text::FontSmoothing::AntiAliased,
+      )
+    }
+  }
+}
+
+/// Initializes [`SystemUiFonts`] from embedded font assets at startup.
+pub fn init_system_ui_fonts(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+  let pixel_bytes =
+    include_bytes!("../../../../../assets/fonts/Silkscreen-Regular.ttf").to_vec();
+  let regular_bytes =
+    include_bytes!("../../../../../assets/fonts/JetBrainsMono-Regular.ttf").to_vec();
+
+  let pixel_font = Font::try_from_bytes(pixel_bytes)
+    .map(|f| fonts.add(f))
+    .unwrap_or_default();
+  let regular_font = Font::try_from_bytes(regular_bytes)
+    .map(|f| fonts.add(f))
+    .unwrap_or_default();
+
+  commands.insert_resource(SystemUiFonts {
+    pixel_font,
+    regular_font,
+  });
+}
 
 /// A view is an area of the system UI that needs to have its components rendered in a display's composition.
 pub trait ViewTrait {
@@ -106,7 +166,8 @@ impl ContentViewport {
     let w = width as f32;
     let h = height as f32;
     if internal {
-      let top_inset = STATUS_BAR_HEIGHT.min((h * 0.3).max(0.0));
+      let bar_h = status_bar_height_for_display(w, h);
+      let top_inset = bar_h.min((h * 0.3).max(0.0));
       Self {
         x: 0.0,
         y: top_inset,
@@ -448,6 +509,7 @@ pub fn sync_internal_display_chrome(
   mut commands: Commands,
   focus: Res<FocusState>,
   registry: Res<PluginRegistry>,
+  fonts: Option<Res<SystemUiFonts>>,
   cameras: Query<(Entity, &DisplayCamera, &ContentViewport), Without<InternalDisplayChrome>>,
   existing_chrome: Query<&InternalDisplayChrome>,
   mut status_texts: Query<&mut Text, (With<StatusBarText>, Without<LauncherListText>)>,
@@ -463,6 +525,15 @@ pub fn sync_internal_display_chrome(
     if !viewport.internal || spawned_ids.contains(&display_cam.id) {
       continue;
     }
+
+    let is_compact = viewport.width <= 320.0 || viewport.height <= 240.0;
+    let bar_height = status_bar_height_for_display(viewport.width, viewport.height);
+    let (font_handle, font_smoothing) = fonts
+      .as_ref()
+      .map(|f| f.text_style_for_viewport(viewport))
+      .unwrap_or((Handle::default(), bevy::text::FontSmoothing::None));
+    let status_font_size = if is_compact { 8.0 } else { 15.0 };
+    let launcher_font_size = if is_compact { 8.0 } else { 18.0 };
 
     commands
       .spawn((
@@ -484,8 +555,8 @@ pub fn sync_internal_display_chrome(
           .spawn((
             Node {
               width: Val::Percent(100.0),
-              height: Val::Px(STATUS_BAR_HEIGHT),
-              padding: UiRect::horizontal(Val::Px(4.0)),
+              height: Val::Px(bar_height),
+              padding: UiRect::horizontal(Val::Px(if is_compact { 4.0 } else { 10.0 })),
               align_items: AlignItems::Center,
               ..default()
             },
@@ -495,7 +566,9 @@ pub fn sync_internal_display_chrome(
             bar.spawn((
               Text::new("CLOVER | IDLE"),
               TextFont {
-                font_size: 10.0,
+                font: font_handle.clone(),
+                font_size: status_font_size,
+                font_smoothing,
                 ..default()
               },
               TextColor(Color::srgb(0.49, 0.81, 0.62)),
@@ -509,7 +582,7 @@ pub fn sync_internal_display_chrome(
             Node {
               width: Val::Percent(100.0),
               flex_grow: 1.0,
-              padding: UiRect::all(Val::Px(6.0)),
+              padding: UiRect::all(Val::Px(if is_compact { 6.0 } else { 14.0 })),
               display: Display::None,
               ..default()
             },
@@ -520,7 +593,9 @@ pub fn sync_internal_display_chrome(
             panel.spawn((
               Text::new("Launcher"),
               TextFont {
-                font_size: 11.0,
+                font: font_handle.clone(),
+                font_size: launcher_font_size,
+                font_smoothing,
                 ..default()
               },
               TextColor(Color::WHITE),
@@ -624,8 +699,16 @@ fn spawn_polaris_node(
   node: &polaris::PolarisNode,
   focused_id: Option<&str>,
   theme: &polaris::PolarisTheme,
+  font: &Handle<Font>,
+  font_smoothing: bevy::text::FontSmoothing,
 ) {
   let is_focused = focused_id == Some(node.id());
+  let make_text_font = |size: f32| TextFont {
+    font: font.clone(),
+    font_size: size,
+    font_smoothing,
+    ..default()
+  };
   let to_color = |c: [u8; 4]| {
     Color::srgba(
       c[0] as f32 / 255.0,
@@ -652,7 +735,7 @@ fn spawn_polaris_node(
         })
         .with_children(|col| {
           for child in children {
-            spawn_polaris_node(col, child, focused_id, theme);
+            spawn_polaris_node(col, child, focused_id, theme, font, font_smoothing);
           }
         });
     }
@@ -672,7 +755,7 @@ fn spawn_polaris_node(
         })
         .with_children(|row| {
           for child in children {
-            spawn_polaris_node(row, child, focused_id, theme);
+            spawn_polaris_node(row, child, focused_id, theme, font, font_smoothing);
           }
         });
     }
@@ -684,7 +767,7 @@ fn spawn_polaris_node(
           ..default()
         })
         .with_children(|pad| {
-          spawn_polaris_node(pad, child, focused_id, theme);
+          spawn_polaris_node(pad, child, focused_id, theme, font, font_smoothing);
         });
     }
     polaris::PolarisNode::Stack { children, .. } => {
@@ -696,7 +779,7 @@ fn spawn_polaris_node(
         })
         .with_children(|stack| {
           for child in children {
-            spawn_polaris_node(stack, child, focused_id, theme);
+            spawn_polaris_node(stack, child, focused_id, theme, font, font_smoothing);
           }
         });
     }
@@ -709,7 +792,7 @@ fn spawn_polaris_node(
           ..default()
         })
         .with_children(|scroll| {
-          spawn_polaris_node(scroll, child, focused_id, theme);
+          spawn_polaris_node(scroll, child, focused_id, theme, font, font_smoothing);
         });
     }
     polaris::PolarisNode::Spacer { flex, .. } => {
@@ -721,10 +804,7 @@ fn spawn_polaris_node(
     polaris::PolarisNode::Text { text, size, color, .. } => {
       parent.spawn((
         Text::new(text.clone()),
-        TextFont {
-          font_size: size.unwrap_or(theme.font_size),
-          ..default()
-        },
+        make_text_font(size.unwrap_or(theme.font_size)),
         TextColor(to_color(color.unwrap_or(theme.text))),
       ));
     }
@@ -747,10 +827,7 @@ fn spawn_polaris_node(
         .with_children(|btn| {
           btn.spawn((
             Text::new(label.clone()),
-            TextFont {
-              font_size: theme.font_size,
-              ..default()
-            },
+            make_text_font(theme.font_size),
             TextColor(to_color(theme.text)),
           ));
         });
@@ -774,10 +851,7 @@ fn spawn_polaris_node(
         .with_children(|row| {
           row.spawn((
             Text::new(format!("{label}: [{state_str}]")),
-            TextFont {
-              font_size: theme.font_size,
-              ..default()
-            },
+            make_text_font(theme.font_size),
             TextColor(to_color(theme.text)),
           ));
         });
@@ -800,10 +874,7 @@ fn spawn_polaris_node(
         .with_children(|row| {
           row.spawn((
             Text::new(format!("{label}: {value:.2}")),
-            TextFont {
-              font_size: theme.font_size,
-              ..default()
-            },
+            make_text_font(theme.font_size),
             TextColor(to_color(theme.text)),
           ));
         });
@@ -812,10 +883,7 @@ fn spawn_polaris_node(
       let prefix = if is_focused { "> " } else { "  " };
       parent.spawn((
         Text::new(format!("{prefix}{title}")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(if is_focused {
           theme.primary
         } else {
@@ -831,10 +899,7 @@ fn spawn_polaris_node(
       };
       parent.spawn((
         Text::new(format!("[{label}]")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(c)),
       ));
     }
@@ -846,50 +911,35 @@ fn spawn_polaris_node(
       };
       parent.spawn((
         Text::new(format!("Progress: {pct:.0}%")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(theme.primary)),
       ));
     }
     polaris::PolarisNode::Icon { name, .. } => {
       parent.spawn((
         Text::new(format!("({name})")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(theme.primary)),
       ));
     }
     polaris::PolarisNode::ImageRef { uri, .. } => {
       parent.spawn((
         Text::new(format!("[img:{uri}]")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(theme.muted_text)),
       ));
     }
     polaris::PolarisNode::CanvasView { id } => {
       parent.spawn((
         Text::new(format!("[canvas:{id}]")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(theme.muted_text)),
       ));
     }
     polaris::PolarisNode::StreamView { stream_id, .. } => {
       parent.spawn((
         Text::new(format!("[stream:{stream_id}]")),
-        TextFont {
-          font_size: theme.font_size,
-          ..default()
-        },
+        make_text_font(theme.font_size),
         TextColor(to_color(theme.muted_text)),
       ));
     }
@@ -902,6 +952,7 @@ pub fn reconcile_polaris_surfaces(
   mut commands: Commands,
   ipc: Res<SystemUIIPC>,
   focus: Res<FocusState>,
+  fonts: Option<Res<SystemUiFonts>>,
   mut registry: ResMut<PluginRegistry>,
   mut surfaces: ResMut<PolarisSurfaces>,
   cameras: Query<(Entity, &DisplayCamera, &ContentViewport)>,
@@ -978,11 +1029,17 @@ pub fn reconcile_polaris_surfaces(
         },
       ))
       .with_children(|host| {
+        let (font_handle, font_smoothing) = fonts
+          .as_ref()
+          .map(|f| f.text_style_for_viewport(viewport))
+          .unwrap_or((Handle::default(), bevy::text::FontSmoothing::None));
         spawn_polaris_node(
           host,
           &surface.root,
           surface.focused_node_id.as_deref(),
           &surface.theme,
+          &font_handle,
+          font_smoothing,
         );
       });
   }

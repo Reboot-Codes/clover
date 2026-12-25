@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spanner/services/clover_state.dart';
@@ -192,7 +192,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
           color: focused
               ? theme.colorScheme.primary
               : theme.colorScheme.outlineVariant,
-          width: focused ? 2 : 1,
+          width: 2,
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -345,89 +345,101 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
     );
   }
 
-  void _openFullscreen() {
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (ctx) {
-          return Consumer(
-            builder: (ctx, ref, _) {
-              final focused = ref.watch(cloverSessionProvider).systemUiFocused;
-              return Scaffold(
-                backgroundColor: Colors.black,
-                body: SafeArea(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _buildFrameWidget(ctx),
-                      Positioned(
-                        top: 12,
-                        left: 16,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${_fps.toStringAsFixed(1)} FPS',
-                            style: const TextStyle(color: Colors.white),
+  Future<void> _openFullscreen() async {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (!mounted) return;
+    try {
+      await Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (ctx) {
+            return Consumer(
+              builder: (ctx, ref, _) {
+                final focused = ref.watch(cloverSessionProvider).systemUiFocused;
+                return Scaffold(
+                  backgroundColor: Colors.black,
+                  body: SafeArea(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildFrameWidget(ctx),
+                        Positioned(
+                          top: 12,
+                          left: 16,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${_fps.toStringAsFixed(1)} FPS',
+                              style: const TextStyle(color: Colors.white),
+                            ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        top: 8,
-                        right: 12,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            FilterChip(
-                              selected: focused,
-                              backgroundColor: Colors.black54,
-                              selectedColor: Colors.white24,
-                              labelStyle: const TextStyle(color: Colors.white),
-                              checkmarkColor: Colors.white,
-                              label: Text(focused ? 'Focused' : 'Unfocused'),
-                              onSelected: (val) => _setFocus(val),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton.filledTonal(
-                              style: IconButton.styleFrom(
+                        Positioned(
+                          top: 8,
+                          right: 12,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FilterChip(
+                                selected: focused,
                                 backgroundColor: Colors.black54,
-                                foregroundColor: Colors.white,
+                                selectedColor: Colors.white24,
+                                labelStyle:
+                                    const TextStyle(color: Colors.white),
+                                checkmarkColor: Colors.white,
+                                label: Text(focused ? 'Focused' : 'Unfocused'),
+                                onSelected: (val) => _setFocus(val),
                               ),
-                              tooltip: 'Exit Fullscreen',
-                              icon: const Icon(Icons.fullscreen_exit),
-                              onPressed: () => Navigator.of(ctx).pop(),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              IconButton.filledTonal(
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.black54,
+                                  foregroundColor: Colors.white,
+                                ),
+                                tooltip: 'Exit Fullscreen',
+                                icon: const Icon(Icons.fullscreen_exit),
+                                onPressed: () => Navigator.of(ctx).pop(),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Positioned(
-                        left: 20,
-                        bottom: 20,
-                        child: _buildDPad(transparent: true),
-                      ),
-                      Positioned(
-                        right: 20,
-                        bottom: 20,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 280),
-                          child: _buildActionCluster(transparent: true),
+                        Positioned(
+                          left: 20,
+                          bottom: 20,
+                          child: _buildDPad(transparent: true),
                         ),
-                      ),
-                    ],
+                        Positioned(
+                          right: 20,
+                          bottom: 20,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 280),
+                            child: _buildActionCluster(transparent: true),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
-          );
-        },
-      ),
-    );
+                );
+              },
+            );
+          },
+        ),
+      );
+    } finally {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations(const []);
+    }
   }
 
   @override

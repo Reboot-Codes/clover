@@ -43,22 +43,52 @@ class _SettingsCategoriesState extends ConsumerState<SettingsCategories> {
             Text('Appearance', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.brightness_6_outlined),
-                title: const Text('Theme Mode'),
-                subtitle: const Text('Choose light, dark, or system theme'),
-                trailing: SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'system', label: Text('System')),
-                    ButtonSegment(value: 'light', label: Text('Light')),
-                    ButtonSegment(value: 'dark', label: Text('Dark')),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.brightness_6_outlined),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Theme Mode',
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              Text(
+                                'Choose light, dark, or system theme',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(value: 'system', label: Text('System')),
+                          ButtonSegment(value: 'light', label: Text('Light')),
+                          ButtonSegment(value: 'dark', label: Text('Dark')),
+                        ],
+                        selected: {settings.themeMode},
+                        onSelectionChanged: (selection) {
+                          notifier.updateSettings(
+                            settings.copyWith(themeMode: selection.first),
+                          );
+                        },
+                      ),
+                    ),
                   ],
-                  selected: {settings.themeMode},
-                  onSelectionChanged: (selection) {
-                    notifier.updateSettings(
-                      settings.copyWith(themeMode: selection.first),
-                    );
-                  },
                 ),
               ),
             ),
@@ -180,25 +210,47 @@ class _SettingsCategoriesState extends ConsumerState<SettingsCategories> {
             Text('Saved Instances', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.devices_other),
-                title: const Text('Locally Saved CloverHub Instances'),
-                subtitle: Text(
-                  '${savedAsync.value?.length ?? 0} saved instance(s)',
-                ),
-                trailing: OutlinedButton.icon(
-                  onPressed: (savedAsync.value?.isEmpty ?? true)
-                      ? null
-                      : () async {
-                          final list = [...(savedAsync.value ?? const [])];
-                          for (final inst in list) {
-                            await ref
-                                .read(savedInstancesProvider.notifier)
-                                .removeInstance(inst.instanceId);
-                          }
-                        },
-                  icon: const Icon(Icons.delete_sweep_outlined),
-                  label: const Text('Clear All'),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    const Icon(Icons.devices_other),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Locally Saved CloverHub Instances',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          Text(
+                            '${savedAsync.value?.length ?? 0} saved instance(s)',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: (savedAsync.value?.isEmpty ?? true)
+                          ? null
+                          : () async {
+                              final list = [
+                                ...(savedAsync.value ?? const []),
+                              ];
+                              for (final inst in list) {
+                                await ref
+                                    .read(savedInstancesProvider.notifier)
+                                    .removeInstance(inst.instanceId);
+                              }
+                            },
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                      label: const Text('Clear All'),
+                    ),
+                  ],
                 ),
               ),
             ),

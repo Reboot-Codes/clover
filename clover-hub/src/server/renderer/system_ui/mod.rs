@@ -207,6 +207,7 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
     .add_event::<view_manager::AppInputEvent>()
     .insert_resource(custom_bevy_ipc)
     .add_plugins(SensorFusion)
+    .add_systems(Startup, view_manager::init_system_ui_fonts)
     .add_systems(
       Update,
       (
