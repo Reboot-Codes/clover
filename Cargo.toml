@@ -8,6 +8,7 @@ members = [
   "clover-hub-macros",
   "toolbox/carbon-composition",
   "toolbox/carbon-steel",
+  "toolbox/polaris",
   "core/libs/tesseract",
   "core/libs/carbon-fiber",
   "core/applications/sensor-fusion",
@@ -28,6 +29,7 @@ carbon-composition = { path = "./toolbox/carbon-composition" }
 carbon_fiber = { path = "./core/libs/carbon-fiber" }
 tesseract = { path = "./core/libs/tesseract" }
 carbon_steel = { path = "./toolbox/carbon-steel" }
+polaris = { path = "./toolbox/polaris" }
 
 sensor_fusion = { path = "./core/applications/sensor-fusion" }
 

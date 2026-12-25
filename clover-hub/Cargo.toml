@@ -79,6 +79,7 @@ mimalloc = { version = "0.1.52" }
 
 # Crypto
 rand = "0.8.5"
+qrcode = { version = "0.14", default-features = false }
 
 # Tensor Calculations
 bollard = "0.17.1"
@@ -98,6 +99,7 @@ sensor_fusion = { workspace = true }
 # Busses & Shared Schemas
 carbon-composition = { workspace = true }
 carbon_fiber = { workspace = true, features = ["std"] }
+polaris = { workspace = true }
 can-iso-tp = { workspace = true, optional = true }
 linux-socketcan-iso-tp = { version = "0.1.3", optional = true, features = ["tokio"] }
 bluer = { version = "0.17.3", optional = true }

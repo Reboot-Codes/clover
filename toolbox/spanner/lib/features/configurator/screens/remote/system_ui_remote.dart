@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spanner/services/clover_state.dart';
 import 'package:spanner/src/rust/frb_api.dart';
@@ -160,7 +160,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         Uint8List.fromList(frame.data),
         gaplessPlayback: true,
         fit: BoxFit.contain,
-        filterQuality: FilterQuality.none,
+        filterQuality: FilterQuality.medium,
       );
     }
     if (_rawRgbImage != null) {
@@ -464,6 +464,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
             if (displays.isNotEmpty)
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: displays.any((d) => d.id == _subscribedDisplayId)
                       ? _subscribedDisplayId
                       : displays.first.id,
@@ -480,6 +481,8 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
                             d.name.isNotEmpty && d.name != d.id
                                 ? '${d.name} (${d.id})'
                                 : d.id,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
                           ),
                         ),
                       )

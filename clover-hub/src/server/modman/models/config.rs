@@ -77,6 +77,7 @@ impl Default for ModManConfig {
             "com.reboot-codes.clover.debug-display:0".to_string(),
           ),
           pin: None,
+          node_id: None,
         },
       );
 
@@ -165,6 +166,7 @@ impl Default for ModManConfig {
             "com.reboot-codes.clover.simulated-controls:0".to_string(),
           ),
           pin: None,
+          node_id: None,
         },
       );
 

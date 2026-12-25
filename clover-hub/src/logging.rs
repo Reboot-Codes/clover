@@ -232,7 +232,7 @@ pub async fn start_zenoh_log_publisher_for_port(
   };
 
   let open_future = async {
-    match zenoh::open(zenoh_config).await {
+    match crate::utils::open_zenoh_client(port, None).await {
       Ok(s) => Some(Arc::new(s)),
       Err(e) => {
         tracing::warn!("Failed to open Zenoh session for log publisher on {port}: {e}. Retrying in background peer mode...");

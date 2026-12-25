@@ -114,19 +114,30 @@ pub async fn modules_queryable(
   let ports_key_expr = format!("{evt_id}/ports/all");
   let pin_key_expr = format!("{evt_id}/modules/by-id/*/pin");
 
-  let modules_queryable = match session.declare_queryable(&modules_key_expr).await {
-    Ok(q) => q,
-    Err(e) => {
-      error!("Failed to declare modules queryable on {modules_key_expr}: {e}");
-      return;
+  let is_submissive = store.config.lock().await.node_role
+    == crate::server::warehouse::config::models::NodeRole::Submissive;
+
+  let modules_queryable = if is_submissive {
+    None
+  } else {
+    match session.declare_queryable(&modules_key_expr).await {
+      Ok(q) => Some(q),
+      Err(e) => {
+        error!("Failed to declare modules queryable on {modules_key_expr}: {e}");
+        return;
+      }
     }
   };
 
-  let ports_queryable = match session.declare_queryable(&ports_key_expr).await {
-    Ok(q) => q,
-    Err(e) => {
-      error!("Failed to declare ports queryable on {ports_key_expr}: {e}");
-      return;
+  let ports_queryable = if is_submissive {
+    None
+  } else {
+    match session.declare_queryable(&ports_key_expr).await {
+      Ok(q) => Some(q),
+      Err(e) => {
+        error!("Failed to declare ports queryable on {ports_key_expr}: {e}");
+        return;
+      }
     }
   };
 
@@ -139,7 +150,7 @@ pub async fn modules_queryable(
   };
 
   debug!(
-    "Listening for module queries on {modules_key_expr}, {ports_key_expr}, and {pin_key_expr}!"
+    "Listening for module queries (submissive={is_submissive}) on {modules_key_expr}, {ports_key_expr}, and {pin_key_expr}!"
   );
 
   while !cancellation_token.is_cancelled() {
@@ -148,7 +159,12 @@ pub async fn modules_queryable(
         debug!("Shutting down modules queryables...");
         break;
       }
-      recv_result = modules_queryable.recv_async() => {
+      recv_result = async {
+        match &modules_queryable {
+          Some(q) => q.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => {
         match recv_result {
           Ok(query) => {
             let modules = store.modules.lock().await;
@@ -220,7 +236,12 @@ pub async fn modules_queryable(
           }
         }
       }
-      recv_result = ports_queryable.recv_async() => {
+      recv_result = async {
+        match &ports_queryable {
+          Some(q) => q.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => {
         match recv_result {
           Ok(query) => {
             let uart = store.port_statuses.uart.lock().await.clone();

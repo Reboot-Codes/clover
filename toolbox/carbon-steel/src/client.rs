@@ -75,7 +75,10 @@ pub enum CarbonSteelError {
   InvalidResponse(String),
 }
 
-fn build_zenoh_config(endpoints: &[String]) -> Result<zenoh::Config, CarbonSteelError> {
+fn build_zenoh_config(
+  endpoints: &[String],
+  auth: Option<(&str, &str)>,
+) -> Result<zenoh::Config, CarbonSteelError> {
   let mut config = zenoh::Config::default();
   if !endpoints.is_empty() {
     let json_endpoints = serde_json::to_string(endpoints)
@@ -87,6 +90,18 @@ fn build_zenoh_config(endpoints: &[String]) -> Result<zenoh::Config, CarbonSteel
       .insert_json5("mode", "\"client\"")
       .map_err(|e| CarbonSteelError::Config(e.to_string()))?;
   }
+  if let Some((user, password)) = auth {
+    let user_json =
+      serde_json::to_string(user).map_err(|e| CarbonSteelError::Config(e.to_string()))?;
+    let pass_json =
+      serde_json::to_string(password).map_err(|e| CarbonSteelError::Config(e.to_string()))?;
+    config
+      .insert_json5("transport/auth/usrpwd/user", &user_json)
+      .map_err(|e| CarbonSteelError::Config(e.to_string()))?;
+    config
+      .insert_json5("transport/auth/usrpwd/password", &pass_json)
+      .map_err(|e| CarbonSteelError::Config(e.to_string()))?;
+  }
   Ok(config)
 }
 
@@ -95,6 +110,8 @@ fn build_zenoh_config(endpoints: &[String]) -> Result<zenoh::Config, CarbonSteel
 pub struct CloverClient {
   session: Arc<zenoh::Session>,
   instance_id: String,
+  auth_id: Option<String>,
+  api_key: Option<String>,
   timeout: Duration,
 }
 
@@ -107,14 +124,43 @@ impl CloverClient {
     endpoints: Vec<String>,
     instance_id: impl Into<String>,
   ) -> Result<Self, CarbonSteelError> {
-    let config = build_zenoh_config(&endpoints)?;
-    let session = zenoh::open(config)
-      .await
-      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    Self::connect_with_auth(endpoints, instance_id, None, None).await
+  }
+
+  /// Connects to a CloverHub instance over Zenoh using optional `auth_usrpwd`
+  /// credentials (`auth_id`, `api_key`) for Zenoh ACLs and Warehouse permission checks.
+  pub async fn connect_with_auth(
+    endpoints: Vec<String>,
+    instance_id: impl Into<String>,
+    auth_id: Option<String>,
+    api_key: Option<String>,
+  ) -> Result<Self, CarbonSteelError> {
+    let auth_tuple = match (&auth_id, &api_key) {
+      (Some(u), Some(p)) if !u.trim().is_empty() && !p.trim().is_empty() => {
+        Some((u.as_str(), p.as_str()))
+      }
+      _ => None,
+    };
+    let config = build_zenoh_config(&endpoints, auth_tuple)?;
+    let session = match zenoh::open(config).await {
+      Ok(s) => s,
+      Err(e) if auth_tuple.is_some() => {
+        tracing::warn!(
+          "Zenoh open with auth_usrpwd failed ({e}); retrying without transport auth while keeping Warehouse API key"
+        );
+        let fallback_cfg = build_zenoh_config(&endpoints, None)?;
+        zenoh::open(fallback_cfg)
+          .await
+          .map_err(|err| CarbonSteelError::Zenoh(err.to_string()))?
+      }
+      Err(e) => return Err(CarbonSteelError::Zenoh(e.to_string())),
+    };
 
     Ok(Self {
       session: Arc::new(session),
       instance_id: instance_id.into(),
+      auth_id,
+      api_key,
       timeout: Duration::from_millis(1500),
     })
   }
@@ -124,13 +170,23 @@ impl CloverClient {
     &self.instance_id
   }
 
+  /// Returns the configured API key (if any).
+  pub fn api_key(&self) -> Option<&str> {
+    self.api_key.as_deref()
+  }
+
+  /// Returns the configured auth subject ID (if any).
+  pub fn auth_id(&self) -> Option<&str> {
+    self.auth_id.as_deref()
+  }
+
   /// Discovers all reachable CloverHub instances on `endpoints` (or via scouting if empty),
   /// grouping multiple host nodes that share the same `instance_id`.
   pub async fn discover_instances(
     endpoints: Vec<String>,
     timeout_ms: u64,
   ) -> Result<Vec<DiscoveredInstance>, CarbonSteelError> {
-    let config = build_zenoh_config(&endpoints)?;
+    let config = build_zenoh_config(&endpoints, None)?;
     let session = zenoh::open(config)
       .await
       .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
@@ -664,7 +720,7 @@ impl CloverClient {
   }
 
   /// Subscribes to wildcard Zenoh lifecycle/status topics (`modman/modules/**`,
-  /// `modman/busses/**`, `appd/**`, `*/status`) so dashboards stay live-updated.
+  /// `modman/busses/**`, `appdaemon/**`, `*/status`) so dashboards stay live-updated.
   pub async fn subscribe_dashboard_updates(
     &self,
   ) -> Result<broadcast::Receiver<DashboardChangeEvent>, CarbonSteelError> {
@@ -681,7 +737,7 @@ impl CloverClient {
       .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
     let app_sub = self
       .session
-      .declare_subscriber(format!("{prefix}/appd/**"))
+      .declare_subscriber(format!("{prefix}/appdaemon/**"))
       .await
       .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
     let svc_status_sub = self
@@ -746,6 +802,274 @@ impl CloverClient {
       }
     });
     Ok(rx)
+  }
+
+  /// Queries compiled effective Warehouse configuration JSON.
+  pub async fn get_warehouse_config(&self) -> Result<serde_json::Value, CarbonSteelError> {
+    let key = format!("{}/warehouse/config", self.hub_prefix());
+    let replies = self
+      .query_all_json_strings(&key)
+      .await?;
+    let raw = replies
+      .into_iter()
+      .next()
+      .ok_or_else(|| CarbonSteelError::InvalidResponse("No response from warehouse/config".to_string()))?;
+    serde_json::from_str(&raw).map_err(|e| CarbonSteelError::Serialization(e.to_string()))
+  }
+
+  async fn query_warehouse_json<T: serde::de::DeserializeOwned>(
+    &self,
+    suffix: &str,
+    mut payload: serde_json::Value,
+  ) -> Result<T, CarbonSteelError> {
+    #[derive(serde::Deserialize)]
+    struct Envelope<D> {
+      ok: bool,
+      data: Option<D>,
+      error: Option<String>,
+    }
+
+    if let Some(obj) = payload.as_object_mut() {
+      let missing_key = obj
+        .get("api_key")
+        .map(|v| v.is_null())
+        .unwrap_or(true);
+      if missing_key {
+        if let Some(key) = &self.api_key {
+          obj.insert("api_key".to_string(), serde_json::Value::String(key.clone()));
+        }
+      }
+    }
+
+    let key = format!("{}/warehouse/{suffix}", self.hub_prefix());
+    let body = serde_json::to_string(&payload)
+      .map_err(|e| CarbonSteelError::Serialization(e.to_string()))?;
+    let mut req = self.session.get(&key).payload(body);
+    if let Some(api_key) = &self.api_key {
+      req = req.attachment(api_key.as_str());
+    }
+    let replies = req
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+
+    let reply = tokio::time::timeout(self.timeout, replies.recv_async())
+      .await
+      .map_err(|_| CarbonSteelError::Zenoh(format!("Timed out querying {key}")))?
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let sample = reply
+      .result()
+      .map_err(|e| CarbonSteelError::Zenoh(format!("{e:?}")))?;
+    let raw = sample
+      .payload()
+      .try_to_string()
+      .map_err(|e| CarbonSteelError::InvalidResponse(e.to_string()))?;
+    let env: Envelope<T> =
+      serde_json::from_str(&raw).map_err(|e| CarbonSteelError::Serialization(e.to_string()))?;
+    if !env.ok {
+      return Err(CarbonSteelError::InvalidResponse(
+        env.error.unwrap_or_else(|| "Warehouse error".to_string()),
+      ));
+    }
+    env
+      .data
+      .ok_or_else(|| CarbonSteelError::InvalidResponse("Missing `data` in Warehouse response".to_string()))
+  }
+
+  /// Lists configured repositories from Warehouse.
+  pub async fn list_repos(
+    &self,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, carbon_composition::config::RepoSpec>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/repos",
+        serde_json::json!({ "action": "list", "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Adds or updates a repository in `./config.d/patch-repos.json`.
+  pub async fn upsert_repo(
+    &self,
+    id: &str,
+    repo: carbon_composition::config::RepoSpec,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, carbon_composition::config::RepoSpec>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/repos",
+        serde_json::json!({ "action": "upsert", "id": id, "repo": repo, "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Removes a repository (triggers dual SystemUI + Configurator confirmation).
+  pub async fn remove_repo(
+    &self,
+    id: &str,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, carbon_composition::config::RepoSpec>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/repos",
+        serde_json::json!({ "action": "remove", "id": id, "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Lists registered host nodes from Warehouse.
+  pub async fn list_nodes(
+    &self,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, crate::models::NodeRecord>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/nodes",
+        serde_json::json!({ "action": "list", "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Registers or updates a host node in `./config.d/patch-nodes.json`.
+  pub async fn upsert_node(
+    &self,
+    node: crate::models::NodeRecord,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, crate::models::NodeRecord>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/nodes",
+        serde_json::json!({ "action": "upsert", "node": node, "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Removes a host node (triggers dual confirmation).
+  pub async fn remove_node(
+    &self,
+    node_id: &str,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, crate::models::NodeRecord>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/nodes",
+        serde_json::json!({ "action": "remove", "node_id": node_id, "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Issues a scoped API key via Warehouse and updates Zenoh auth/ACL state.
+  pub async fn issue_api_key(
+    &self,
+    subject_type: crate::models::AuthSubjectType,
+    scopes: Vec<String>,
+    id: Option<&str>,
+    node_id: Option<&str>,
+    app_id: Option<&str>,
+    api_key: Option<&str>,
+  ) -> Result<crate::models::ApiKeyRecord, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "auth/keys/issue",
+        serde_json::json!({
+          "api_key": api_key,
+          "id": id,
+          "subject_type": subject_type,
+          "scopes": scopes,
+          "node_id": node_id,
+          "app_id": app_id,
+        }),
+      )
+      .await
+  }
+
+  /// Revokes a previously issued API key.
+  pub async fn revoke_api_key(
+    &self,
+    id: &str,
+    api_key: Option<&str>,
+  ) -> Result<bool, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "auth/keys/revoke",
+        serde_json::json!({ "api_key": api_key, "id": id }),
+      )
+      .await
+  }
+
+  /// Pairs this client/configurator with the CloverHub instance using `primary_api_key`.
+  pub async fn pair_with_instance(
+    &self,
+    primary_api_key: &str,
+    subject_type: crate::models::AuthSubjectType,
+    id: Option<&str>,
+    scopes: Vec<String>,
+  ) -> Result<crate::models::ApiKeyRecord, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "auth/pair",
+        serde_json::json!({
+          "primary_api_key": primary_api_key,
+          "subject_type": subject_type,
+          "id": id,
+          "scopes": scopes,
+        }),
+      )
+      .await
+  }
+
+  /// Subscribes to destructive-action confirmation requests from Warehouse.
+  pub async fn subscribe_confirmation_requests(
+    &self,
+  ) -> Result<broadcast::Receiver<crate::models::ConfirmationRequest>, CarbonSteelError> {
+    let key = format!("{}/warehouse/confirmations/request", self.hub_prefix());
+    let sub = self
+      .session
+      .declare_subscriber(&key)
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let (tx, rx) = broadcast::channel(32);
+    tokio::spawn(async move {
+      loop {
+        match sub.recv_async().await {
+          Ok(sample) => {
+            if let Ok(raw) = sample.payload().try_to_string() {
+              if let Ok(req) = serde_json::from_str::<crate::models::ConfirmationRequest>(&raw) {
+                if tx.send(req).is_err() && tx.receiver_count() == 0 {
+                  break;
+                }
+              }
+            }
+          }
+          Err(_) => break,
+        }
+      }
+    });
+    Ok(rx)
+  }
+
+  /// Responds to a pending Warehouse confirmation request.
+  pub async fn respond_to_confirmation(
+    &self,
+    resp: crate::models::ConfirmationResponse,
+  ) -> Result<bool, CarbonSteelError> {
+    let val =
+      serde_json::to_value(resp).map_err(|e| CarbonSteelError::Serialization(e.to_string()))?;
+    self.query_warehouse_json("confirmations/respond", val).await
+  }
+
+  /// Requests a service restart on `{instance_id}/{service}/restart`.
+  pub async fn restart_service(&self, service: &str) -> Result<(), CarbonSteelError> {
+    let key = format!("{}/{service}/restart", self.hub_prefix());
+    let replies = self
+      .session
+      .get(&key)
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let _ = tokio::time::timeout(self.timeout, replies.recv_async())
+      .await
+      .map_err(|_| CarbonSteelError::Zenoh(format!("Timed out restarting {service}")))?;
+    Ok(())
   }
 
   /// Closes the underlying Zenoh session.

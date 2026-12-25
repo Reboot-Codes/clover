@@ -9,6 +9,7 @@ default = ["core"]
 core = []
 
 [dependencies]
+glob = "0.3"
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = "1.0"
 serde_json_lenient = { workspace = true }

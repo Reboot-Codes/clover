@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spanner/services/clover_state.dart';
 import 'package:spanner/src/rust/models.dart';
@@ -42,31 +42,6 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
             children: [
               Text('Gestures', style: theme.textTheme.titleLarge),
               const Spacer(),
-              Row(
-                children: [
-                  const Text('Repeat: '),
-                  Switch(
-                    value: _repeat,
-                    onChanged: (v) => setState(() => _repeat = v),
-                  ),
-                  const SizedBox(width: 8),
-                  DropdownButton<int>(
-                    value: _priority,
-                    items: const [1, 5, 10, 25, 50, 100]
-                        .map(
-                          (p) => DropdownMenuItem(
-                            value: p,
-                            child: Text('Priority $p'),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _priority = v);
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(width: 8),
               IconButton(
                 icon: const Icon(Icons.refresh),
                 tooltip: 'Refresh gestures',
@@ -125,14 +100,45 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
             ),
             const SizedBox(height: 12),
           ],
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Filter gestures by name or pack...',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: (v) => setState(() => _search = v),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Filter gestures by name or pack...',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (v) => setState(() => _search = v),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    selected: _repeat,
+                    avatar: Icon(
+                      _repeat ? Icons.repeat_on : Icons.repeat,
+                      size: 18,
+                    ),
+                    label: const Text('Repeat'),
+                    onSelected: (v) => setState(() => _repeat = v),
+                  ),
+                  ...[1, 5, 10, 25, 50, 100].map(
+                    (p) => ChoiceChip(
+                      label: Text('P$p'),
+                      selected: _priority == p,
+                      onSelected: (selected) {
+                        if (selected) setState(() => _priority = p);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -148,53 +154,84 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
                     itemBuilder: (context, idx) {
                       final g = filtered[idx];
                       return Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.animation),
-                          title: Text(g.name.isNotEmpty ? g.name : g.id),
-                          subtitle: Text(
-                            '${g.packId} • ${g.animType} (${g.curve}, ${g.durationMs.toStringAsFixed(0)} ms)',
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              IconButton(
-                                icon: const Icon(Icons.pause),
-                                tooltip: 'Pause',
-                                onPressed: session.connected
-                                    ? () => ref
-                                        .read(cloverSessionProvider.notifier)
-                                        .sendGestureUpdate(
-                                          GestureUpdateCommand.pause(
-                                            name: g.id,
-                                          ),
-                                        )
-                                    : null,
+                              Row(
+                                children: [
+                                  const Icon(Icons.animation, size: 20),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      g.name.isNotEmpty ? g.name : g.id,
+                                      style: theme.textTheme.titleMedium,
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    icon: const Icon(Icons.pause),
+                                    tooltip: 'Pause',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: session.connected
+                                        ? () => ref
+                                            .read(
+                                                cloverSessionProvider.notifier)
+                                            .sendGestureUpdate(
+                                              GestureUpdateCommand.pause(
+                                                name: g.id,
+                                              ),
+                                            )
+                                        : null,
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.stop),
+                                    tooltip: 'End',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: session.connected
+                                        ? () => ref
+                                            .read(
+                                                cloverSessionProvider.notifier)
+                                            .sendGestureUpdate(
+                                              GestureUpdateCommand.end(
+                                                name: g.id,
+                                              ),
+                                            )
+                                        : null,
+                                  ),
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: session.connected
+                                        ? () => ref
+                                            .read(
+                                                cloverSessionProvider.notifier)
+                                            .sendGestureUpdate(
+                                              GestureUpdateCommand.begin(
+                                                name: g.id,
+                                                priority: _priority,
+                                                repeat: _repeat,
+                                              ),
+                                            )
+                                        : null,
+                                    icon: const Icon(Icons.play_arrow, size: 18),
+                                    label: const Text('Begin'),
+                                  ),
+                                ],
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.stop),
-                                tooltip: 'End',
-                                onPressed: session.connected
-                                    ? () => ref
-                                        .read(cloverSessionProvider.notifier)
-                                        .sendGestureUpdate(
-                                          GestureUpdateCommand.end(name: g.id),
-                                        )
-                                    : null,
-                              ),
-                              FilledButton.icon(
-                                onPressed: session.connected
-                                    ? () => ref
-                                        .read(cloverSessionProvider.notifier)
-                                        .sendGestureUpdate(
-                                          GestureUpdateCommand.begin(
-                                            name: g.id,
-                                            priority: _priority,
-                                            repeat: _repeat,
-                                          ),
-                                        )
-                                    : null,
-                                icon: const Icon(Icons.play_arrow),
-                                label: const Text('Begin'),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${g.packId} • ${g.animType} • ${g.curve} • ${g.durationMs.toStringAsFixed(0)} ms',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),

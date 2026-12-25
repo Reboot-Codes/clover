@@ -6,16 +6,60 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
+/// Parsed `clover-hub://pair` onboarding URI.
+class PairingUri {
+  final String instanceId;
+  final String primaryApiKey;
+  final List<String> endpoints;
+  final String? instanceName;
+
+  const PairingUri({
+    required this.instanceId,
+    required this.primaryApiKey,
+    required this.endpoints,
+    this.instanceName,
+  });
+
+  /// Parses `clover-hub://pair?v=1&instance_id=...&key=...&endpoint=...&name=...`.
+  static PairingUri? tryParse(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme != 'clover-hub' || uri.host != 'pair') {
+      return null;
+    }
+    final qp = uri.queryParametersAll;
+    final instanceId = qp['instance_id']?.firstOrNull?.trim() ?? '';
+    final key = qp['key']?.firstOrNull?.trim() ?? '';
+    if (instanceId.isEmpty || key.isEmpty) {
+      return null;
+    }
+    final endpoints = (qp['endpoint'] ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final name = qp['name']?.firstOrNull?.trim();
+    return PairingUri(
+      instanceId: instanceId,
+      primaryApiKey: key,
+      endpoints: endpoints,
+      instanceName: (name == null || name.isEmpty) ? null : name,
+    );
+  }
+}
+
 /// Locally persisted CloverHub instance entry shown on the landing screen.
 class SavedInstance {
   final String instanceId;
   final String label;
   final List<String> endpoints;
+  final String? authId;
+  final String? apiKey;
 
   const SavedInstance({
     required this.instanceId,
     required this.label,
     required this.endpoints,
+    this.authId,
+    this.apiKey,
   });
 
   factory SavedInstance.fromJson(Map<String, dynamic> json) => SavedInstance(
@@ -24,12 +68,16 @@ class SavedInstance {
         endpoints: (json['endpoints'] as List<dynamic>? ?? const [])
             .map((e) => e.toString())
             .toList(),
+        authId: json['authId'] as String?,
+        apiKey: json['apiKey'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
         'instanceId': instanceId,
         'label': label,
         'endpoints': endpoints,
+        if (authId != null) 'authId': authId,
+        if (apiKey != null) 'apiKey': apiKey,
       };
 }
 
@@ -90,6 +138,8 @@ class CloverSessionState {
   final bool connecting;
   final String? instanceId;
   final List<String> endpoints;
+  final String? authId;
+  final String? apiKey;
   final String? error;
   final List<InstanceStatus> hosts;
   final List<ModuleSummary> modules;
@@ -97,6 +147,9 @@ class CloverSessionState {
   final List<GestureCatalogItem> gestures;
   final FrbActiveGesturesState? activeGestures;
   final List<AppSummary> apps;
+  final List<FrbRepoEntry> repos;
+  final List<NodeRecord> nodes;
+  final ConfirmationRequest? pendingConfirmation;
   final List<CloverLogRecord> logs;
   final List<ComponentAlertEvent> alerts;
   final bool systemUiFocused;
@@ -106,6 +159,8 @@ class CloverSessionState {
     this.connecting = false,
     this.instanceId,
     this.endpoints = const [],
+    this.authId,
+    this.apiKey,
     this.error,
     this.hosts = const [],
     this.modules = const [],
@@ -113,6 +168,9 @@ class CloverSessionState {
     this.gestures = const [],
     this.activeGestures,
     this.apps = const [],
+    this.repos = const [],
+    this.nodes = const [],
+    this.pendingConfirmation,
     this.logs = const [],
     this.alerts = const [],
     this.systemUiFocused = false,
@@ -130,6 +188,8 @@ class CloverSessionState {
     bool? connecting,
     String? instanceId,
     List<String>? endpoints,
+    String? authId,
+    String? apiKey,
     String? error,
     bool clearError = false,
     List<InstanceStatus>? hosts,
@@ -138,6 +198,10 @@ class CloverSessionState {
     List<GestureCatalogItem>? gestures,
     FrbActiveGesturesState? activeGestures,
     List<AppSummary>? apps,
+    List<FrbRepoEntry>? repos,
+    List<NodeRecord>? nodes,
+    ConfirmationRequest? pendingConfirmation,
+    bool clearConfirmation = false,
     List<CloverLogRecord>? logs,
     List<ComponentAlertEvent>? alerts,
     bool? systemUiFocused,
@@ -147,6 +211,8 @@ class CloverSessionState {
       connecting: connecting ?? this.connecting,
       instanceId: instanceId ?? this.instanceId,
       endpoints: endpoints ?? this.endpoints,
+      authId: authId ?? this.authId,
+      apiKey: apiKey ?? this.apiKey,
       error: clearError ? null : (error ?? this.error),
       hosts: hosts ?? this.hosts,
       modules: modules ?? this.modules,
@@ -154,6 +220,11 @@ class CloverSessionState {
       gestures: gestures ?? this.gestures,
       activeGestures: activeGestures ?? this.activeGestures,
       apps: apps ?? this.apps,
+      repos: repos ?? this.repos,
+      nodes: nodes ?? this.nodes,
+      pendingConfirmation: clearConfirmation
+          ? null
+          : (pendingConfirmation ?? this.pendingConfirmation),
       logs: logs ?? this.logs,
       alerts: alerts ?? this.alerts,
       systemUiFocused: systemUiFocused ?? this.systemUiFocused,
@@ -168,6 +239,7 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
   StreamSubscription<GestureStatusEvent>? _gestureStatusSub;
   StreamSubscription<DashboardChangeEvent>? _dashboardSub;
   StreamSubscription<SystemUiFocusEvent>? _focusSub;
+  StreamSubscription<ConfirmationRequest>? _confirmationSub;
   Timer? _refreshDebounce;
   final Set<DashboardChangeKind> _pendingRefreshes = <DashboardChangeKind>{};
 
@@ -188,33 +260,52 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
     _gestureStatusSub?.cancel();
     _dashboardSub?.cancel();
     _focusSub?.cancel();
+    _confirmationSub?.cancel();
     _logsSub = null;
     _alertsSub = null;
     _gestureStatusSub = null;
     _dashboardSub = null;
     _focusSub = null;
+    _confirmationSub = null;
   }
 
   /// Connects to [instanceId] over [endpoints] (empty = Zenoh local scouting)
-  /// and starts live log, alert, and gesture status subscriptions.
+  /// with optional [authId] / [apiKey] credentials and starts live subscriptions.
   Future<bool> connect({
     required String instanceId,
     List<String> endpoints = const [],
+    String? authId,
+    String? apiKey,
+    bool refresh = true,
   }) async {
     _cancelStreams();
+    final saved = ref.read(savedInstancesProvider).value ?? const <SavedInstance>[];
+    final match = saved.where((i) => i.instanceId == instanceId).firstOrNull;
+    final effectiveAuthId = authId ?? match?.authId;
+    final effectiveApiKey = apiKey ?? match?.apiKey;
+
     state = state.copyWith(
       connecting: true,
       connected: false,
       instanceId: instanceId,
       endpoints: endpoints,
+      authId: effectiveAuthId,
+      apiKey: effectiveApiKey,
       clearError: true,
     );
 
     try {
-      await frbConnect(endpoints: endpoints, instanceId: instanceId);
+      await frbConnectWithAuth(
+        endpoints: endpoints,
+        instanceId: instanceId,
+        authId: effectiveAuthId,
+        apiKey: effectiveApiKey,
+      );
       state = state.copyWith(connected: true, connecting: false);
-      _startStreams();
-      await refreshAll();
+      if (refresh) {
+        _startStreams();
+        await refreshAll();
+      }
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -265,6 +356,10 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
 
     _focusSub = frbSubscribeSystemUiFocus().listen((evt) {
       state = state.copyWith(systemUiFocused: evt.focused);
+    });
+
+    _confirmationSub = frbSubscribeConfirmationRequests().listen((req) {
+      state = state.copyWith(pendingConfirmation: req);
     });
   }
 
@@ -426,6 +521,161 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
     try {
       await frbControlApp(appId: appId, cmd: cmd);
       await refreshApps();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Pairs Spanner with the connected CloverHub instance using [primaryApiKey],
+  /// persists the issued ACL credentials locally, and reconnects with them.
+  Future<ApiKeyRecord?> pairWithInstance(
+    String primaryApiKey, {
+    String? id,
+    List<String> scopes = const ['*'],
+  }) async {
+    try {
+      final rec = await frbPairWithInstance(
+        primaryApiKey: primaryApiKey,
+        id: id,
+        scopes: scopes,
+      );
+      final instanceId = state.instanceId;
+      if (instanceId != null) {
+        final saved = ref.read(savedInstancesProvider).value ?? const <SavedInstance>[];
+        final existing = saved.where((i) => i.instanceId == instanceId).firstOrNull;
+        await ref.read(savedInstancesProvider.notifier).saveInstance(
+              SavedInstance(
+                instanceId: instanceId,
+                label: existing?.label ?? instanceId,
+                endpoints: state.endpoints,
+                authId: rec.id,
+                apiKey: rec.key,
+              ),
+            );
+        await connect(
+          instanceId: instanceId,
+          endpoints: state.endpoints,
+          authId: rec.id,
+          apiKey: rec.key,
+        );
+      }
+      return rec;
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return null;
+    }
+  }
+
+  /// Parses a `clover-hub://pair` URI, connects directly using the pre-loaded
+  /// `primary` ACL credentials, and saves the instance locally.
+  Future<bool> connectAndPairFromUri(String rawUri) async {
+    try {
+      final parsed = PairingUri.tryParse(rawUri);
+      if (parsed == null) {
+        state = state.copyWith(error: 'Invalid clover-hub://pair URI');
+        return false;
+      }
+
+      const authId = 'primary';
+      final apiKey = parsed.primaryApiKey;
+
+      await ref.read(savedInstancesProvider.notifier).saveInstance(
+            SavedInstance(
+              instanceId: parsed.instanceId,
+              label: parsed.instanceName ?? parsed.instanceId,
+              endpoints: parsed.endpoints,
+              authId: authId,
+              apiKey: apiKey,
+            ),
+          );
+
+      return await connect(
+        instanceId: parsed.instanceId,
+        endpoints: parsed.endpoints,
+        authId: authId,
+        apiKey: apiKey,
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+      return false;
+    }
+  }
+
+  /// Approves or denies a pending Warehouse destructive-action confirmation prompt.
+  Future<void> respondToConfirmation(String id, bool approved) async {
+    state = state.copyWith(clearConfirmation: true);
+    try {
+      await frbRespondToConfirmation(
+        id: id,
+        approved: approved,
+        responder: state.authId ?? 'spanner',
+      );
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Queries configured repositories from Warehouse.
+  Future<void> refreshRepos() async {
+    if (!state.connected) return;
+    try {
+      final repos = await frbListRepos();
+      state = state.copyWith(repos: repos);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Adds or updates a repository in Warehouse (`./config.d/patch-repos.json`).
+  Future<void> upsertRepo({
+    required String id,
+    String? name,
+    required String src,
+    required String branch,
+  }) async {
+    try {
+      await frbUpsertRepo(id: id, name: name, src: src, branch: branch);
+      await refreshRepos();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Removes a repository from Warehouse (triggers dual confirmation).
+  Future<void> removeRepo(String id) async {
+    try {
+      await frbRemoveRepo(id: id);
+      await refreshRepos();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Queries registered host nodes from Warehouse.
+  Future<void> refreshNodes() async {
+    if (!state.connected) return;
+    try {
+      final nodes = await frbListNodes();
+      state = state.copyWith(nodes: nodes);
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Removes a host node from Warehouse (triggers dual confirmation).
+  Future<void> removeNode(String nodeId) async {
+    try {
+      await frbRemoveNode(nodeId: nodeId);
+      await refreshNodes();
+    } catch (e) {
+      state = state.copyWith(error: e.toString());
+    }
+  }
+
+  /// Requests a CloverHub service restart over Zenoh.
+  Future<void> restartService(String service) async {
+    try {
+      await frbRestartService(service: service);
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }

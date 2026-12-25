@@ -76,26 +76,16 @@ pub async fn inference_engine_main(
 ) {
   info!("Starting Inference Engine...");
 
-  let instance_id = inference_engine_store.config.lock().await.instance_id.clone();
+  let (instance_id, primary_api_key) = {
+    let cfg = inference_engine_store.config.lock().await;
+    (cfg.instance_id.clone(), cfg.primary_api_key.clone())
+  };
   let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
 
-  let endpoint = format!("[\"tcp/localhost:{port}\"]");
-  let config_ret = configure_zenoh(vec![
-    ("connect/endpoints", &endpoint),
-    (
-      "timestamping/enabled",
-      r#"{ router: true, peer: true, client: true }"#,
-    ),
-    ("mode", "\"client\""),
-  ]);
-
-  match config_ret {
-    Ok(zenoh_config) => {
-      debug!("Connecting to Zenoh...");
-
-      match zenoh::open(zenoh_config).await {
-        Ok(raw_session) => {
-          let session = Arc::new(raw_session);
+  debug!("Connecting to Zenoh...");
+  match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await {
+    Ok(raw_session) => {
+      let session = Arc::new(raw_session);
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
@@ -133,11 +123,6 @@ pub async fn inference_engine_main(
         Err(err) => {
           error!("FATAL: Failed to connect to zenoh due to:\n{err}");
         }
-      }
-    }
-    Err(err) => {
-      error!("FATAL: Failed to write configuration for zenoh connection due to:\n{err}");
-    }
   }
 
   cancellation_tokens.1.cancel();

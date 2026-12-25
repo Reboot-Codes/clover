@@ -97,19 +97,12 @@ pub struct InstanceInfo {
 async fn start_instance_status_queryable(
   instance_id: String,
   instance_name: Option<String>,
+  primary_api_key: String,
   port: u16,
   cancellation_token: CancellationToken,
 ) {
-  let endpoint = format!("tcp/localhost:{port}");
-  let zenoh_config = match crate::utils::configure_zenoh(vec![
-    ("connect/endpoints", &format!("[\"{endpoint}\"]")),
-    ("mode", "\"client\""),
-  ]) {
-    Ok(cfg) => cfg,
-    Err(_) => zenoh::Config::default(),
-  };
-
-  let session = match zenoh::open(zenoh_config).await {
+  let session = match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await
+  {
     Ok(s) => s,
     Err(e) => {
       tracing::warn!("Failed to open Zenoh session for instance info queryable: {e}");
@@ -119,6 +112,7 @@ async fn start_instance_status_queryable(
 
   let host_id = session.zid().to_string();
   let key_expr = format!("{}/status", hub_instance_prefix(&instance_id));
+  let self_key_expr = "com/reboot-codes/clover/hub/@self/status".to_string();
   let info_payload = InstanceInfo {
     instance_id: instance_id.clone(),
     instance_name,
@@ -137,6 +131,7 @@ async fn start_instance_status_queryable(
     tracing::warn!("Failed to declare instance info queryable on {key_expr}");
     return;
   };
+  let self_queryable = session.declare_queryable(&self_key_expr).await.ok();
 
   loop {
     tokio::select! {
@@ -144,7 +139,19 @@ async fn start_instance_status_queryable(
       res = queryable.recv_async() => {
         if let Ok(query) = res {
           if let Ok(json) = serde_json::to_string(&info_payload) {
-            let _ = query.reply(&key_expr, json).await;
+            let _ = query.reply(query.key_expr().as_str(), json).await;
+          }
+        }
+      }
+      res = async {
+        match &self_queryable {
+          Some(q) => q.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => {
+        if let Ok(query) = res {
+          if let Ok(json) = serde_json::to_string(&info_payload) {
+            let _ = query.reply(query.key_expr().as_str(), json).await;
           }
         }
       }
@@ -191,6 +198,205 @@ pub fn spawn_cleanup_task(
   )
 }
 
+async fn start_service_restart_queryable(
+  instance_id: String,
+  primary_api_key: String,
+  port: u16,
+  restart_tx: tokio::sync::broadcast::Sender<String>,
+  cancellation_token: CancellationToken,
+) {
+  let Ok(session) =
+    crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await
+  else {
+    return;
+  };
+
+  let key_expr = format!("com/reboot-codes/clover/hub/{instance_id}/*/restart");
+  let self_key_expr = "com/reboot-codes/clover/hub/@self/*/restart".to_string();
+  let Ok(q1) = session.declare_queryable(&key_expr).await else {
+    return;
+  };
+  let q2 = session.declare_queryable(&self_key_expr).await.ok();
+
+  loop {
+    let query = tokio::select! {
+      _ = cancellation_token.cancelled() => break,
+      Ok(q) = q1.recv_async() => q,
+      Ok(q) = async {
+        match &q2 {
+          Some(q) => q.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => q,
+    };
+    let ke = query.key_expr().as_str().to_string();
+    let parts: Vec<&str> = ke.split('/').collect();
+    if parts.len() >= 2 {
+      let service = parts[parts.len() - 2].to_string();
+      let _ = restart_tx.send(service.clone());
+      let _ = query
+        .reply(&ke, format!("{{\"ok\":true,\"restarting\":\"{service}\"}}"))
+        .await;
+    }
+  }
+}
+
+fn spawn_supervised_service<F, Fut>(
+  service_key: &'static str,
+  global_cancel: CancellationToken,
+  mut restart_rx: tokio::sync::broadcast::Receiver<String>,
+  initial_tokens: (CancellationToken, CancellationToken),
+  mut runner: F,
+) -> tokio::task::JoinHandle<()>
+where
+  F: FnMut((CancellationToken, CancellationToken)) -> Fut + Send + 'static,
+  Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+  tokio::task::spawn(async move {
+    let mut tokens = initial_tokens;
+    loop {
+      let inner = tokens.clone();
+      let mut svc_task = tokio::task::spawn(runner(inner));
+      tokio::select! {
+        _ = global_cancel.cancelled() => {
+          let _ = svc_task.await;
+          break;
+        }
+        _ = &mut svc_task => break,
+        Ok(target) = restart_rx.recv() => {
+          if target == service_key {
+            info!("Restarting `{service_key}` via Zenoh restart request...");
+            tokens.0.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), tokens.1.cancelled()).await;
+            svc_task.abort();
+            tokens = (CancellationToken::new(), CancellationToken::new());
+          }
+        }
+      }
+    }
+  })
+}
+
+/// Fetches compiled configuration from the Dominant (`@master`) Warehouse node over Zenoh.
+pub async fn fetch_master_warehouse_config(
+  port: u16,
+  master_endpoint: Option<&str>,
+) -> Option<warehouse::config::models::Config> {
+  let endpoint = master_endpoint
+    .map(str::to_string)
+    .unwrap_or_else(|| format!("tcp/localhost:{port}"));
+  let zenoh_config = crate::utils::configure_zenoh(vec![
+    ("connect/endpoints", &format!("[\"{endpoint}\"]")),
+    ("mode", "\"client\""),
+  ])
+  .ok()?;
+
+  let session = zenoh::open(zenoh_config).await.ok()?;
+  let replies = session
+    .get("com/reboot-codes/clover/hub/@master/warehouse/config")
+    .await
+    .ok()?;
+  let res = tokio::time::timeout(std::time::Duration::from_secs(5), replies.recv_async()).await;
+  let cfg = match res {
+    Ok(Ok(reply)) => reply
+      .result()
+      .ok()
+      .and_then(|s| s.payload().try_to_string().ok())
+      .and_then(|raw| serde_json::from_str::<warehouse::config::models::Config>(&raw).ok()),
+    _ => None,
+  };
+  let _ = session.close().await;
+  cfg
+}
+
+/// Runs a single CloverHub service standalone (e.g. `clover-hub run modman`),
+/// optionally acting as a Submissive node fetching compiled config from `@master`.
+pub async fn run_standalone_service(
+  service_name: &str,
+  data_dir: &String,
+  port: u16,
+  mirror_displays: bool,
+  submissive: bool,
+  master_endpoint: Option<String>,
+  cancellation_token: CancellationToken,
+  server_token: CancellationToken,
+) {
+  let warehouse_store = WarehouseStore::new(None);
+  let mut loaded_from_master = false;
+
+  if service_name != "warehouse" || submissive {
+    if let Some(mut cfg) = fetch_master_warehouse_config(port, master_endpoint.as_deref()).await {
+      if submissive {
+        cfg.node_role = warehouse::config::models::NodeRole::Submissive;
+      }
+      cfg.data_dir = os_path::OsPath::from(data_dir.clone());
+      *warehouse_store.config.lock().await = cfg;
+      loaded_from_master = true;
+      info!("Standalone `{service_name}` synced configuration from @master Warehouse.");
+    }
+  }
+
+  if !loaded_from_master {
+    let setup_store = Arc::new(warehouse_store.clone());
+    if let Err(e) = setup_warehouse(data_dir.clone(), setup_store).await {
+      error!("Failed to initialize Warehouse store for standalone `{service_name}`: {e:?}");
+      server_token.cancel();
+      return;
+    }
+    if submissive {
+      warehouse_store.config.lock().await.node_role =
+        warehouse::config::models::NodeRole::Submissive;
+    }
+  }
+
+  let tokens = (CancellationToken::new(), CancellationToken::new());
+  let svc_tokens = tokens.clone();
+  let handle = match service_name {
+    "warehouse" => tokio::task::spawn(async move {
+      warehouse_main(Arc::new(warehouse_store), svc_tokens, port).await;
+    }),
+    "modman" => {
+      let modman_store = ModManStore::new(
+        Some(warehouse_store.config.clone()),
+        Some(warehouse_store.repos.clone()),
+      );
+      tokio::task::spawn(async move {
+        modman_main(modman_store, svc_tokens, port).await;
+      })
+    }
+    "renderer" => {
+      let renderer_store =
+        RendererStore::new(Some(warehouse_store.config.clone()), mirror_displays);
+      tokio::task::spawn(async move {
+        renderer_main(renderer_store, svc_tokens, port).await;
+      })
+    }
+    "inference_engine" | "inference-engine" => {
+      let ie_store = InferenceEngineStore::new(Some(warehouse_store.config.clone()));
+      tokio::task::spawn(async move {
+        inference_engine_main(ie_store, svc_tokens, port).await;
+      })
+    }
+    "appdaemon" => {
+      let appd_store = AppDStore::new(Some(warehouse_store.config.clone()));
+      tokio::task::spawn(async move {
+        appd_main(appd_store, svc_tokens, port).await;
+      })
+    }
+    other => {
+      error!("Unknown standalone CloverHub service `{other}`");
+      server_token.cancel();
+      return;
+    }
+  };
+
+  cancellation_token.cancelled().await;
+  tokens.0.cancel();
+  let _ = tokio::time::timeout(std::time::Duration::from_secs(5), tokens.1.cancelled()).await;
+  handle.abort();
+  server_token.cancel();
+}
+
 pub async fn server_main(
   data_dir: &String,
   port: u16,
@@ -218,83 +424,128 @@ pub async fn server_main(
       let inference_engine_store =
         InferenceEngineStore::new(Some(warehouse_store.config.clone()));
       let appd_store = AppDStore::new(Some(warehouse_store.config.clone()));
-      let (primary_api_key, instance_id, instance_name) = {
+      let (primary_api_key, instance_id, instance_name, node_role) = {
         let cfg = warehouse_store.config.lock().await;
         (
           cfg.primary_api_key.clone(),
           cfg.instance_id.clone(),
           cfg.instance_name.clone(),
+          cfg.node_role,
         )
+      };
+
+      let managed_zenoh_router = if node_role == warehouse::config::models::NodeRole::Dominant {
+        let mgr = Arc::new(warehouse::zenoh_router::ZenohRouterManager::new(
+          data_dir.clone(),
+          port,
+        ));
+        match mgr.ensure_started().await {
+          Ok(true) => {
+            *warehouse_store.zenoh_router.lock().await = Some(mgr.clone());
+            Some(mgr)
+          }
+          Ok(false) => None,
+          Err(e) => {
+            error!("Failed to start managed zenohd router: {e}");
+            None
+          }
+        }
+      } else {
+        None
       };
       debug!("Stores initialized!");
 
-      let mut services = Vec::new();
+      let (restart_tx, _) = tokio::sync::broadcast::channel::<String>(16);
 
-      // Start Warehouse
-      debug!("Starting Warehouse...");
-      let warehouse_store_clone = Arc::new(warehouse_store.clone());
       let warehouse_tokens = (CancellationToken::new(), CancellationToken::new());
-      let warehouse_tokens_clone = warehouse_tokens.clone();
-      let warehouse_handle = tokio::task::spawn(async move {
-        warehouse_main(warehouse_store_clone.clone(), warehouse_tokens_clone, port).await;
-      });
-      services.push(InitializedService {
-        name: "Warehouse",
-        shutdown_trigger: warehouse_tokens.0,
-        shutdown_ack: warehouse_tokens.1,
-      });
-
-      // Start ModMan
-      debug!("Starting Modman...");
       let modman_tokens = (CancellationToken::new(), CancellationToken::new());
-      let modman_tokens_clone = modman_tokens.clone();
-      let modman_handle = tokio::task::spawn(async move {
-        modman_main(modman_store, modman_tokens_clone, port).await;
-      });
-      services.push(InitializedService {
-        name: "ModMan",
-        shutdown_trigger: modman_tokens.0,
-        shutdown_ack: modman_tokens.1,
-      });
-
-      // Start Renderer
-      debug!("Starting Renderer...");
       let renderer_tokens = (CancellationToken::new(), CancellationToken::new());
-      let renderer_tokens_clone = renderer_tokens.clone();
-      let renderer_handle = tokio::task::spawn(async move {
-        renderer_main(renderer_store, renderer_tokens_clone, port).await;
-      });
-      services.push(InitializedService {
-        name: "Renderer",
-        shutdown_trigger: renderer_tokens.0,
-        shutdown_ack: renderer_tokens.1,
-      });
-
-      // Start InferenceEngine
-      debug!("Starting Inference Engine...");
       let inference_engine_tokens = (CancellationToken::new(), CancellationToken::new());
-      let inference_engine_tokens_clone = inference_engine_tokens.clone();
-      let inference_engine_handle = tokio::task::spawn(async move {
-        inference_engine_main(inference_engine_store, inference_engine_tokens_clone, port).await;
-      });
-      services.push(InitializedService {
-        name: "Inference Engine",
-        shutdown_trigger: inference_engine_tokens.0,
-        shutdown_ack: inference_engine_tokens.1,
-      });
-
-      // Start AppDaemon
-      debug!("Starting AppDaemon...");
       let appd_tokens = (CancellationToken::new(), CancellationToken::new());
-      let appd_tokens_clone = appd_tokens.clone();
-      let appd_handle = tokio::task::spawn(async move {
-        appd_main(appd_store, appd_tokens_clone, port).await;
-      });
-      services.push(InitializedService {
-        name: "AppDaemon",
-        shutdown_trigger: appd_tokens.0,
-        shutdown_ack: appd_tokens.1,
-      });
+
+      let services = vec![
+        InitializedService {
+          name: "Warehouse",
+          shutdown_trigger: warehouse_tokens.0.clone(),
+          shutdown_ack: warehouse_tokens.1.clone(),
+        },
+        InitializedService {
+          name: "ModMan",
+          shutdown_trigger: modman_tokens.0.clone(),
+          shutdown_ack: modman_tokens.1.clone(),
+        },
+        InitializedService {
+          name: "Renderer",
+          shutdown_trigger: renderer_tokens.0.clone(),
+          shutdown_ack: renderer_tokens.1.clone(),
+        },
+        InitializedService {
+          name: "Inference Engine",
+          shutdown_trigger: inference_engine_tokens.0.clone(),
+          shutdown_ack: inference_engine_tokens.1.clone(),
+        },
+        InitializedService {
+          name: "AppDaemon",
+          shutdown_trigger: appd_tokens.0.clone(),
+          shutdown_ack: appd_tokens.1.clone(),
+        },
+      ];
+
+      let warehouse_store_clone = Arc::new(warehouse_store.clone());
+      let warehouse_handle = spawn_supervised_service(
+        "warehouse",
+        cancellation_token.clone(),
+        restart_tx.subscribe(),
+        warehouse_tokens,
+        move |toks| {
+          let s = warehouse_store_clone.clone();
+          async move { warehouse_main(s, toks, port).await }
+        },
+      );
+
+      let modman_handle = spawn_supervised_service(
+        "modman",
+        cancellation_token.clone(),
+        restart_tx.subscribe(),
+        modman_tokens,
+        move |toks| {
+          let s = modman_store.clone();
+          async move { modman_main(s, toks, port).await }
+        },
+      );
+
+      let renderer_handle = spawn_supervised_service(
+        "renderer",
+        cancellation_token.clone(),
+        restart_tx.subscribe(),
+        renderer_tokens,
+        move |toks| {
+          let s = renderer_store.clone();
+          async move { renderer_main(s, toks, port).await }
+        },
+      );
+
+      let inference_engine_handle = spawn_supervised_service(
+        "inference_engine",
+        cancellation_token.clone(),
+        restart_tx.subscribe(),
+        inference_engine_tokens,
+        move |toks| {
+          let s = inference_engine_store.clone();
+          async move { inference_engine_main(s, toks, port).await }
+        },
+      );
+
+      let appd_handle = spawn_supervised_service(
+        "appdaemon",
+        cancellation_token.clone(),
+        restart_tx.subscribe(),
+        appd_tokens,
+        move |toks| {
+          let s = appd_store.clone();
+          async move { appd_main(s, toks, port).await }
+        },
+      );
 
       // Start Zenoh Log Publisher concurrent to the server services
       let log_token = CancellationToken::new();
@@ -310,8 +561,19 @@ pub async fn server_main(
       let status_handle = tokio::task::spawn(start_instance_status_queryable(
         instance_id.clone(),
         instance_name.clone(),
+        primary_api_key.clone(),
         port,
         status_token.clone(),
+      ));
+
+      // Start Service Restart Queryable
+      let restart_token = CancellationToken::new();
+      let restart_handle = tokio::task::spawn(start_service_restart_queryable(
+        instance_id.clone(),
+        primary_api_key.clone(),
+        port,
+        restart_tx.clone(),
+        restart_token.clone(),
       ));
 
       let cleanup_handle = spawn_cleanup_task(cancellation_token, services);
@@ -329,8 +591,13 @@ pub async fn server_main(
       info!("CloverHub Server has exited.");
       log_token.cancel();
       status_token.cancel();
+      restart_token.cancel();
       let _ = tokio::time::timeout(std::time::Duration::from_secs(1), log_handle).await;
       let _ = tokio::time::timeout(std::time::Duration::from_secs(1), status_handle).await;
+      let _ = tokio::time::timeout(std::time::Duration::from_secs(1), restart_handle).await;
+      if let Some(router) = managed_zenoh_router {
+        router.stop().await;
+      }
       server_token.cancel();
     }
     Err(e) => {

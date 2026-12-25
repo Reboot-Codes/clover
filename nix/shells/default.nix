@@ -46,19 +46,53 @@ let
     exec ${toolchain}/bin/cargo "$@"
   '';
 
+  androidComposition = pkgs.androidenv.composeAndroidPackages {
+    platformVersions = [
+      "34"
+      "35"
+      "36"
+    ];
+    buildToolsVersions = [
+      "34.0.0"
+      "35.0.0"
+      "36.0.0"
+    ];
+    includeNDK = true;
+    ndkVersions = [ "28.2.13676358" ];
+    cmakeVersions = [ "3.22.1" ];
+    abiVersions = [
+      "arm64-v8a"
+      "armeabi-v7a"
+      "x86_64"
+    ];
+  };
+  androidSdk = androidComposition.androidsdk;
+
   cloverFlutter = pkgs.writeShellScriptBin "clover-flutter" ''
+    export ANDROID_SDK_ROOT="${androidSdk}/libexec/android-sdk"
+    export ANDROID_HOME="$ANDROID_SDK_ROOT"
+    export ANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk-bundle"
+    export JAVA_HOME="${pkgs.jdk17.home}"
     export PATH="${
       pkgs.lib.makeBinPath (
         with pkgs;
         [
           flutter
+          jdk17
+          cargo-ndk
           clang
           cmake
           ninja
           pkg-config
         ]
       )
-    }:$PATH"
+    }:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+    if [ -f "android/local.properties" ] && ! grep -q "^sdk.dir=$ANDROID_SDK_ROOT$" "android/local.properties"; then
+      ${pkgs.gnused}/bin/sed -i "s|^sdk.dir=.*|sdk.dir=$ANDROID_SDK_ROOT|" "android/local.properties"
+    fi
+    if [ -f "$HOME/.config/flutter/settings" ] && grep -q '"/home/reboot/Android/Sdk"' "$HOME/.config/flutter/settings"; then
+      env -u LD_LIBRARY_PATH ${pkgs.flutter}/bin/flutter config --android-sdk "$ANDROID_SDK_ROOT" >/dev/null 2>&1 || true
+    fi
     exec env -u LD_LIBRARY_PATH ${pkgs.flutter}/bin/flutter "$@"
   '';
 
@@ -101,8 +135,11 @@ craneLib.devShell {
       yarn-berry
       bun
 
-      # Spanner
+      # Spanner / Android
       flutter
+      jdk17
+      cargo-ndk
+      androidSdk
 
       # Embedded
       probe-rs-tools
@@ -117,4 +154,9 @@ craneLib.devShell {
       ]
     )
     ++ libraries;
+
+  ANDROID_SDK_ROOT = "${androidSdk}/libexec/android-sdk";
+  ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
+  ANDROID_NDK_ROOT = "${androidSdk}/libexec/android-sdk/ndk-bundle";
+  JAVA_HOME = "${pkgs.jdk17.home}";
 }

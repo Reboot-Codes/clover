@@ -45,6 +45,7 @@ pkgs.dockerTools.buildLayeredImage {
     Cmd = [ "/bin/bash" ];
     Env = [
       "PATH=/bin"
+      "TMPDIR=/tmp"
       "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
       "PKG_CONFIG_PATH=${pkgConfigPath}"
       "LD_LIBRARY_PATH=${libraryPath}"
@@ -52,4 +53,9 @@ pkgs.dockerTools.buildLayeredImage {
       "ASTRO_TELEMETRY_DISABLED=1"
     ];
   };
+
+  extraCommands = ''
+    mkdir -p tmp
+    chmod 1777 tmp
+  '';
 }

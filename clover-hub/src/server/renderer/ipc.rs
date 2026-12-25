@@ -10,10 +10,17 @@
 //!   Accepts JSON-encoded [`SystemUiInputEvent`] payloads from remote clients
 //!   (such as Spanner) and from ModMan's [`crate::server::modman::ipc::system_ui_rules`]
 //!   evaluator.
+//! - `com/reboot-codes/clover/hub/{instance_id}/renderer/polaris/*/tree`:
+//!   Accepts JSON-encoded [`polaris::PolarisTreeUpdate`] payloads from `appdaemon` apps.
+//!
+//! ### Publishers
+//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/apps/{app_id}/polaris/ui/event`:
+//!   Emits [`polaris::PolarisUiEvent`] interactions from [`crate::server::renderer::system_ui::view_manager`].
 
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
+use polaris::PolarisTreeUpdate;
 use tokio_util::sync::CancellationToken;
 use tracing::{
   debug,
@@ -26,17 +33,28 @@ use tracing::{
 use crate::server::renderer::models::SystemUiInputEvent;
 use crate::server::service_evt_id;
 
-/// Runs the renderer IPC loop, forwarding SystemUI input commands to the Bevy
-/// ECS thread via `input_tx`.
-#[instrument(skip(ipc_token, ipc_session, input_tx))]
+fn extract_polaris_app_id(key_expr: &str) -> Option<&str> {
+  let parts: Vec<&str> = key_expr.split('/').collect();
+  if parts.len() >= 3 && parts[parts.len() - 1] == "tree" && parts[parts.len() - 3] == "polaris" {
+    Some(parts[parts.len() - 2])
+  } else {
+    None
+  }
+}
+
+/// Runs the renderer IPC loop, forwarding SystemUI input commands and Polaris tree
+/// updates to the Bevy ECS thread.
+#[instrument(skip(ipc_token, ipc_session, input_tx, polaris_tx))]
 pub async fn handle_ipc(
   ipc_token: CancellationToken,
   ipc_session: Arc<zenoh::Session>,
   instance_id: String,
   input_tx: Sender<SystemUiInputEvent>,
+  polaris_tx: Sender<PolarisTreeUpdate>,
 ) {
   let renderer_evt_id = service_evt_id(&instance_id, "renderer");
   let input_key = format!("{renderer_evt_id}/system-ui/input");
+  let polaris_key = format!("{renderer_evt_id}/polaris/*/tree");
 
   let input_subscriber = match ipc_session.declare_subscriber(&input_key).await {
     Ok(sub) => sub,
@@ -54,7 +72,9 @@ pub async fn handle_ipc(
     }
   };
 
-  info!("Renderer IPC listening for SystemUI inputs on {input_key}");
+  let polaris_subscriber = ipc_session.declare_subscriber(&polaris_key).await.ok();
+
+  info!("Renderer IPC listening on {input_key} and {polaris_key}");
 
   loop {
     tokio::select! {
@@ -92,6 +112,9 @@ pub async fn handle_ipc(
               match serde_json::from_slice::<SystemUiInputEvent>(&bytes) {
                 Ok(event) => {
                   debug!("Received SystemUI input query: {:?}", event);
+
+                  // TODO: SystemUI Input
+
                   if let Err(e) = input_tx.send(event) {
                     warn!("Failed to forward SystemUI input query to Bevy: {e}");
                   }
@@ -108,6 +131,29 @@ pub async fn handle_ipc(
           }
           Err(e) => {
             error!("Error receiving SystemUI input query: {e}");
+          }
+        }
+      }
+      polaris_res = async {
+        match &polaris_subscriber {
+          Some(sub) => sub.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => {
+        if let Ok(sample) = polaris_res {
+          let bytes = sample.payload().to_bytes();
+          match serde_json::from_slice::<PolarisTreeUpdate>(&bytes) {
+            Ok(mut update) => {
+              if let Some(app_id) = extract_polaris_app_id(sample.key_expr().as_str()) {
+                update.set_app_id_if_empty(app_id);
+              }
+              if let Err(e) = polaris_tx.send(update) {
+                warn!("Failed to forward Polaris tree update to Bevy: {e}");
+              }
+            }
+            Err(e) => {
+              warn!("Invalid PolarisTreeUpdate payload on {}: {e}", sample.key_expr());
+            }
           }
         }
       }

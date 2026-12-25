@@ -50,7 +50,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
   default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1157040126;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -848169094;
 
 // Section: executor
 
@@ -86,6 +86,50 @@ fn wire__crate__frb_api__frb_connect_impl(
         transform_result_sse::<_, String>(
           (move || async move {
             let output_ok = crate::frb_api::frb_connect(api_endpoints, api_instance_id).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_connect_with_auth_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_connect_with_auth",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_endpoints = <Vec<String>>::sse_decode(&mut deserializer);
+      let api_instance_id = <String>::sse_decode(&mut deserializer);
+      let api_auth_id = <Option<String>>::sse_decode(&mut deserializer);
+      let api_api_key = <Option<String>>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_connect_with_auth(
+              api_endpoints,
+              api_instance_id,
+              api_auth_id,
+              api_api_key,
+            )
+            .await?;
             std::result::Result::Ok(output_ok)
           })()
           .await,
@@ -302,6 +346,52 @@ fn wire__crate__frb_api__frb_get_active_gestures_impl(
     },
   )
 }
+fn wire__crate__frb_api__frb_issue_api_key_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_issue_api_key",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_subject_type = <crate::models::AuthSubjectType>::sse_decode(&mut deserializer);
+      let api_scopes = <Vec<String>>::sse_decode(&mut deserializer);
+      let api_id = <Option<String>>::sse_decode(&mut deserializer);
+      let api_node_id = <Option<String>>::sse_decode(&mut deserializer);
+      let api_app_id = <Option<String>>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_issue_api_key(
+              api_subject_type,
+              api_scopes,
+              api_id,
+              api_node_id,
+              api_app_id,
+            )
+            .await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
 fn wire__crate__frb_api__frb_list_apps_impl(
   port_: flutter_rust_bridge::for_generated::MessagePort,
   ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -404,6 +494,40 @@ fn wire__crate__frb_api__frb_list_modules_impl(
     },
   )
 }
+fn wire__crate__frb_api__frb_list_nodes_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_list_nodes",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_list_nodes().await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
 fn wire__crate__frb_api__frb_list_ports_impl(
   port_: flutter_rust_bridge::for_generated::MessagePort,
   ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -430,6 +554,79 @@ fn wire__crate__frb_api__frb_list_ports_impl(
         transform_result_sse::<_, String>(
           (move || async move {
             let output_ok = crate::frb_api::frb_list_ports().await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_list_repos_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_list_repos",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_list_repos().await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_pair_with_instance_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_pair_with_instance",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_primary_api_key = <String>::sse_decode(&mut deserializer);
+      let api_id = <Option<String>>::sse_decode(&mut deserializer);
+      let api_scopes = <Vec<String>>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok =
+              crate::frb_api::frb_pair_with_instance(api_primary_api_key, api_id, api_scopes)
+                .await?;
             std::result::Result::Ok(output_ok)
           })()
           .await,
@@ -501,6 +698,185 @@ fn wire__crate__frb_api__frb_query_instance_status_impl(
         transform_result_sse::<_, String>(
           (move || async move {
             let output_ok = crate::frb_api::frb_query_instance_status().await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_remove_node_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_remove_node",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_node_id = <String>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_remove_node(api_node_id).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_remove_repo_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_remove_repo",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_id = <String>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_remove_repo(api_id).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_respond_to_confirmation_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_respond_to_confirmation",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_id = <String>::sse_decode(&mut deserializer);
+      let api_approved = <bool>::sse_decode(&mut deserializer);
+      let api_responder = <Option<String>>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok =
+              crate::frb_api::frb_respond_to_confirmation(api_id, api_approved, api_responder)
+                .await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_restart_service_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_restart_service",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_service = <String>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_restart_service(api_service).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
+fn wire__crate__frb_api__frb_revoke_api_key_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_revoke_api_key",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_id = <String>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_revoke_api_key(api_id).await?;
             std::result::Result::Ok(output_ok)
           })()
           .await,
@@ -706,6 +1082,44 @@ fn wire__crate__frb_api__frb_subscribe_alerts_impl(
     },
   )
 }
+fn wire__crate__frb_api__frb_subscribe_confirmation_requests_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_subscribe_confirmation_requests",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_sink = <StreamSink<
+        crate::models::ConfirmationRequest,
+        flutter_rust_bridge::for_generated::SseCodec,
+      >>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok = crate::frb_api::frb_subscribe_confirmation_requests(api_sink).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
 fn wire__crate__frb_api__frb_subscribe_dashboard_updates_impl(
   port_: flutter_rust_bridge::for_generated::MessagePort,
   ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -898,6 +1312,45 @@ fn wire__crate__frb_api__frb_subscribe_system_ui_focus_impl(
     },
   )
 }
+fn wire__crate__frb_api__frb_upsert_repo_impl(
+  port_: flutter_rust_bridge::for_generated::MessagePort,
+  ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+  rust_vec_len_: i32,
+  data_len_: i32,
+) {
+  FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+    flutter_rust_bridge::for_generated::TaskInfo {
+      debug_name: "frb_upsert_repo",
+      port: Some(port_),
+      mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+    },
+    move || {
+      let message = unsafe {
+        flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+          ptr_,
+          rust_vec_len_,
+          data_len_,
+        )
+      };
+      let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+      let api_id = <String>::sse_decode(&mut deserializer);
+      let api_name = <Option<String>>::sse_decode(&mut deserializer);
+      let api_src = <String>::sse_decode(&mut deserializer);
+      let api_branch = <String>::sse_decode(&mut deserializer);
+      deserializer.end();
+      move |context| async move {
+        transform_result_sse::<_, String>(
+          (move || async move {
+            let output_ok =
+              crate::frb_api::frb_upsert_repo(api_id, api_name, api_src, api_branch).await?;
+            std::result::Result::Ok(output_ok)
+          })()
+          .await,
+        )
+      }
+    },
+  )
+}
 fn wire__crate__frb_api__frb_validate_manifest_impl(
   port_: flutter_rust_bridge::for_generated::MessagePort,
   ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -970,6 +1423,16 @@ impl SseDecode
 }
 
 impl SseDecode
+  for StreamSink<crate::models::ConfirmationRequest, flutter_rust_bridge::for_generated::SseCodec>
+{
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut inner = <String>::sse_decode(deserializer);
+    return StreamSink::deserialize(inner);
+  }
+}
+
+impl SseDecode
   for StreamSink<crate::models::DashboardChangeEvent, flutter_rust_bridge::for_generated::SseCodec>
 {
   // Codec=Sse (Serialization based), see doc to use other codecs
@@ -1017,6 +1480,30 @@ impl SseDecode for String {
   }
 }
 
+impl SseDecode for crate::models::ApiKeyRecord {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut var_id = <String>::sse_decode(deserializer);
+    let mut var_key = <String>::sse_decode(deserializer);
+    let mut var_subjectType = <crate::models::AuthSubjectType>::sse_decode(deserializer);
+    let mut var_scopes = <Vec<String>>::sse_decode(deserializer);
+    let mut var_nodeId = <Option<String>>::sse_decode(deserializer);
+    let mut var_appId = <Option<String>>::sse_decode(deserializer);
+    let mut var_createdAt = <String>::sse_decode(deserializer);
+    let mut var_revoked = <bool>::sse_decode(deserializer);
+    return crate::models::ApiKeyRecord {
+      id: var_id,
+      key: var_key,
+      subject_type: var_subjectType,
+      scopes: var_scopes,
+      node_id: var_nodeId,
+      app_id: var_appId,
+      created_at: var_createdAt,
+      revoked: var_revoked,
+    };
+  }
+}
+
 impl SseDecode for crate::models::AppCommand {
   // Codec=Sse (Serialization based), see doc to use other codecs
   fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1042,6 +1529,21 @@ impl SseDecode for crate::models::AppSummary {
       version: var_version,
       name: var_name,
       initialized: var_initialized,
+    };
+  }
+}
+
+impl SseDecode for crate::models::AuthSubjectType {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut inner = <i32>::sse_decode(deserializer);
+    return match inner {
+      0 => crate::models::AuthSubjectType::Admin,
+      1 => crate::models::AuthSubjectType::Configurator,
+      2 => crate::models::AuthSubjectType::Service,
+      3 => crate::models::AuthSubjectType::Node,
+      4 => crate::models::AuthSubjectType::Application,
+      _ => unreachable!("Invalid variant for AuthSubjectType: {}", inner),
     };
   }
 }
@@ -1162,6 +1664,24 @@ impl SseDecode for crate::models::ComponentTargetInput {
         unimplemented!("");
       }
     }
+  }
+}
+
+impl SseDecode for crate::models::ConfirmationRequest {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut var_id = <String>::sse_decode(deserializer);
+    let mut var_action = <String>::sse_decode(deserializer);
+    let mut var_target = <String>::sse_decode(deserializer);
+    let mut var_summary = <String>::sse_decode(deserializer);
+    let mut var_requester = <Option<String>>::sse_decode(deserializer);
+    return crate::models::ConfirmationRequest {
+      id: var_id,
+      action: var_action,
+      target: var_target,
+      summary: var_summary,
+      requester: var_requester,
+    };
   }
 }
 
@@ -1294,6 +1814,22 @@ impl SseDecode for crate::frb_api::FrbPortsSummary {
     return crate::frb_api::FrbPortsSummary {
       uart: var_uart,
       can_2: var_can2,
+    };
+  }
+}
+
+impl SseDecode for crate::frb_api::FrbRepoEntry {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut var_id = <String>::sse_decode(deserializer);
+    let mut var_name = <Option<String>>::sse_decode(deserializer);
+    let mut var_src = <String>::sse_decode(deserializer);
+    let mut var_branch = <String>::sse_decode(deserializer);
+    return crate::frb_api::FrbRepoEntry {
+      id: var_id,
+      name: var_name,
+      src: var_src,
+      branch: var_branch,
     };
   }
 }
@@ -1475,6 +2011,18 @@ impl SseDecode for Vec<crate::frb_api::FrbManifestIssue> {
   }
 }
 
+impl SseDecode for Vec<crate::frb_api::FrbRepoEntry> {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut len_ = <i32>::sse_decode(deserializer);
+    let mut ans_ = Vec::with_capacity(len_ as usize);
+    for idx_ in 0..len_ {
+      ans_.push(<crate::frb_api::FrbRepoEntry>::sse_decode(deserializer));
+    }
+    return ans_;
+  }
+}
+
 impl SseDecode for Vec<crate::models::GestureCatalogItem> {
   // Codec=Sse (Serialization based), see doc to use other codecs
   fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1520,6 +2068,18 @@ impl SseDecode for Vec<crate::models::ModuleSummary> {
     let mut ans_ = Vec::with_capacity(len_ as usize);
     for idx_ in 0..len_ {
       ans_.push(<crate::models::ModuleSummary>::sse_decode(deserializer));
+    }
+    return ans_;
+  }
+}
+
+impl SseDecode for Vec<crate::models::NodeRecord> {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut len_ = <i32>::sse_decode(deserializer);
+    let mut ans_ = Vec::with_capacity(len_ as usize);
+    for idx_ in 0..len_ {
+      ans_.push(<crate::models::NodeRecord>::sse_decode(deserializer));
     }
     return ans_;
   }
@@ -1595,6 +2155,38 @@ impl SseDecode for crate::models::ModuleSummary {
       connection_type: var_connectionType,
       components: var_components,
       component_details: var_componentDetails,
+    };
+  }
+}
+
+impl SseDecode for crate::models::NodeRecord {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut var_nodeId = <String>::sse_decode(deserializer);
+    let mut var_name = <Option<String>>::sse_decode(deserializer);
+    let mut var_role = <crate::models::NodeRole>::sse_decode(deserializer);
+    let mut var_address = <Option<String>>::sse_decode(deserializer);
+    let mut var_apiKeyId = <Option<String>>::sse_decode(deserializer);
+    let mut var_approved = <bool>::sse_decode(deserializer);
+    return crate::models::NodeRecord {
+      node_id: var_nodeId,
+      name: var_name,
+      role: var_role,
+      address: var_address,
+      api_key_id: var_apiKeyId,
+      approved: var_approved,
+    };
+  }
+}
+
+impl SseDecode for crate::models::NodeRole {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+    let mut inner = <i32>::sse_decode(deserializer);
+    return match inner {
+      0 => crate::models::NodeRole::Dominant,
+      1 => crate::models::NodeRole::Submissive,
+      _ => unreachable!("Invalid variant for NodeRole: {}", inner),
     };
   }
 }
@@ -1729,35 +2321,52 @@ fn pde_ffi_dispatcher_primary_impl(
   // Codec=Pde (Serialization + dispatch), see doc to use other codecs
   match func_id {
     1 => wire__crate__frb_api__frb_connect_impl(port, ptr, rust_vec_len, data_len),
-    2 => wire__crate__frb_api__frb_control_app_impl(port, ptr, rust_vec_len, data_len),
-    3 => wire__crate__frb_api__frb_disconnect_impl(port, ptr, rust_vec_len, data_len),
-    4 => wire__crate__frb_api__frb_discover_instances_impl(port, ptr, rust_vec_len, data_len),
-    5 => wire__crate__frb_api__frb_estop_all_impl(port, ptr, rust_vec_len, data_len),
-    6 => wire__crate__frb_api__frb_format_manifest_impl(port, ptr, rust_vec_len, data_len),
-    7 => wire__crate__frb_api__frb_get_active_gestures_impl(port, ptr, rust_vec_len, data_len),
-    8 => wire__crate__frb_api__frb_list_apps_impl(port, ptr, rust_vec_len, data_len),
-    9 => wire__crate__frb_api__frb_list_gestures_impl(port, ptr, rust_vec_len, data_len),
-    10 => wire__crate__frb_api__frb_list_modules_impl(port, ptr, rust_vec_len, data_len),
-    11 => wire__crate__frb_api__frb_list_ports_impl(port, ptr, rust_vec_len, data_len),
-    12 => wire__crate__frb_api__frb_publish_component_alert_impl(port, ptr, rust_vec_len, data_len),
-    13 => wire__crate__frb_api__frb_query_instance_status_impl(port, ptr, rust_vec_len, data_len),
-    14 => wire__crate__frb_api__frb_send_component_target_impl(port, ptr, rust_vec_len, data_len),
-    15 => wire__crate__frb_api__frb_send_gesture_update_impl(port, ptr, rust_vec_len, data_len),
-    16 => wire__crate__frb_api__frb_send_system_ui_input_impl(port, ptr, rust_vec_len, data_len),
-    17 => wire__crate__frb_api__frb_submit_module_pin_impl(port, ptr, rust_vec_len, data_len),
-    18 => wire__crate__frb_api__frb_subscribe_alerts_impl(port, ptr, rust_vec_len, data_len),
-    19 => {
+    2 => wire__crate__frb_api__frb_connect_with_auth_impl(port, ptr, rust_vec_len, data_len),
+    3 => wire__crate__frb_api__frb_control_app_impl(port, ptr, rust_vec_len, data_len),
+    4 => wire__crate__frb_api__frb_disconnect_impl(port, ptr, rust_vec_len, data_len),
+    5 => wire__crate__frb_api__frb_discover_instances_impl(port, ptr, rust_vec_len, data_len),
+    6 => wire__crate__frb_api__frb_estop_all_impl(port, ptr, rust_vec_len, data_len),
+    7 => wire__crate__frb_api__frb_format_manifest_impl(port, ptr, rust_vec_len, data_len),
+    8 => wire__crate__frb_api__frb_get_active_gestures_impl(port, ptr, rust_vec_len, data_len),
+    9 => wire__crate__frb_api__frb_issue_api_key_impl(port, ptr, rust_vec_len, data_len),
+    10 => wire__crate__frb_api__frb_list_apps_impl(port, ptr, rust_vec_len, data_len),
+    11 => wire__crate__frb_api__frb_list_gestures_impl(port, ptr, rust_vec_len, data_len),
+    12 => wire__crate__frb_api__frb_list_modules_impl(port, ptr, rust_vec_len, data_len),
+    13 => wire__crate__frb_api__frb_list_nodes_impl(port, ptr, rust_vec_len, data_len),
+    14 => wire__crate__frb_api__frb_list_ports_impl(port, ptr, rust_vec_len, data_len),
+    15 => wire__crate__frb_api__frb_list_repos_impl(port, ptr, rust_vec_len, data_len),
+    16 => wire__crate__frb_api__frb_pair_with_instance_impl(port, ptr, rust_vec_len, data_len),
+    17 => wire__crate__frb_api__frb_publish_component_alert_impl(port, ptr, rust_vec_len, data_len),
+    18 => wire__crate__frb_api__frb_query_instance_status_impl(port, ptr, rust_vec_len, data_len),
+    19 => wire__crate__frb_api__frb_remove_node_impl(port, ptr, rust_vec_len, data_len),
+    20 => wire__crate__frb_api__frb_remove_repo_impl(port, ptr, rust_vec_len, data_len),
+    21 => wire__crate__frb_api__frb_respond_to_confirmation_impl(port, ptr, rust_vec_len, data_len),
+    22 => wire__crate__frb_api__frb_restart_service_impl(port, ptr, rust_vec_len, data_len),
+    23 => wire__crate__frb_api__frb_revoke_api_key_impl(port, ptr, rust_vec_len, data_len),
+    24 => wire__crate__frb_api__frb_send_component_target_impl(port, ptr, rust_vec_len, data_len),
+    25 => wire__crate__frb_api__frb_send_gesture_update_impl(port, ptr, rust_vec_len, data_len),
+    26 => wire__crate__frb_api__frb_send_system_ui_input_impl(port, ptr, rust_vec_len, data_len),
+    27 => wire__crate__frb_api__frb_submit_module_pin_impl(port, ptr, rust_vec_len, data_len),
+    28 => wire__crate__frb_api__frb_subscribe_alerts_impl(port, ptr, rust_vec_len, data_len),
+    29 => wire__crate__frb_api__frb_subscribe_confirmation_requests_impl(
+      port,
+      ptr,
+      rust_vec_len,
+      data_len,
+    ),
+    30 => {
       wire__crate__frb_api__frb_subscribe_dashboard_updates_impl(port, ptr, rust_vec_len, data_len)
     }
-    20 => wire__crate__frb_api__frb_subscribe_display_frame_impl(port, ptr, rust_vec_len, data_len),
-    21 => {
+    31 => wire__crate__frb_api__frb_subscribe_display_frame_impl(port, ptr, rust_vec_len, data_len),
+    32 => {
       wire__crate__frb_api__frb_subscribe_gesture_status_impl(port, ptr, rust_vec_len, data_len)
     }
-    22 => wire__crate__frb_api__frb_subscribe_logs_impl(port, ptr, rust_vec_len, data_len),
-    23 => {
+    33 => wire__crate__frb_api__frb_subscribe_logs_impl(port, ptr, rust_vec_len, data_len),
+    34 => {
       wire__crate__frb_api__frb_subscribe_system_ui_focus_impl(port, ptr, rust_vec_len, data_len)
     }
-    24 => wire__crate__frb_api__frb_validate_manifest_impl(port, ptr, rust_vec_len, data_len),
+    35 => wire__crate__frb_api__frb_upsert_repo_impl(port, ptr, rust_vec_len, data_len),
+    36 => wire__crate__frb_api__frb_validate_manifest_impl(port, ptr, rust_vec_len, data_len),
     _ => unreachable!(),
   }
 }
@@ -1776,6 +2385,30 @@ fn pde_ffi_dispatcher_sync_impl(
 
 // Section: rust2dart
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::models::ApiKeyRecord {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    [
+      self.id.into_into_dart().into_dart(),
+      self.key.into_into_dart().into_dart(),
+      self.subject_type.into_into_dart().into_dart(),
+      self.scopes.into_into_dart().into_dart(),
+      self.node_id.into_into_dart().into_dart(),
+      self.app_id.into_into_dart().into_dart(),
+      self.created_at.into_into_dart().into_dart(),
+      self.revoked.into_into_dart().into_dart(),
+    ]
+    .into_dart()
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::models::ApiKeyRecord {}
+impl flutter_rust_bridge::IntoIntoDart<crate::models::ApiKeyRecord>
+  for crate::models::ApiKeyRecord
+{
+  fn into_into_dart(self) -> crate::models::ApiKeyRecord {
+    self
+  }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::models::AppCommand {
   fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -1808,6 +2441,30 @@ impl flutter_rust_bridge::IntoDart for crate::models::AppSummary {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::models::AppSummary {}
 impl flutter_rust_bridge::IntoIntoDart<crate::models::AppSummary> for crate::models::AppSummary {
   fn into_into_dart(self) -> crate::models::AppSummary {
+    self
+  }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::models::AuthSubjectType {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    match self {
+      Self::Admin => 0.into_dart(),
+      Self::Configurator => 1.into_dart(),
+      Self::Service => 2.into_dart(),
+      Self::Node => 3.into_dart(),
+      Self::Application => 4.into_dart(),
+      _ => unreachable!(),
+    }
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+  for crate::models::AuthSubjectType
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::models::AuthSubjectType>
+  for crate::models::AuthSubjectType
+{
+  fn into_into_dart(self) -> crate::models::AuthSubjectType {
     self
   }
 }
@@ -1937,6 +2594,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::models::ComponentTargetInput>
   for crate::models::ComponentTargetInput
 {
   fn into_into_dart(self) -> crate::models::ComponentTargetInput {
+    self
+  }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::models::ConfirmationRequest {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    [
+      self.id.into_into_dart().into_dart(),
+      self.action.into_into_dart().into_dart(),
+      self.target.into_into_dart().into_dart(),
+      self.summary.into_into_dart().into_dart(),
+      self.requester.into_into_dart().into_dart(),
+    ]
+    .into_dart()
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+  for crate::models::ConfirmationRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::models::ConfirmationRequest>
+  for crate::models::ConfirmationRequest
+{
+  fn into_into_dart(self) -> crate::models::ConfirmationRequest {
     self
   }
 }
@@ -2137,6 +2818,26 @@ impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::FrbPortsSummary>
   }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::frb_api::FrbRepoEntry {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    [
+      self.id.into_into_dart().into_dart(),
+      self.name.into_into_dart().into_dart(),
+      self.src.into_into_dart().into_dart(),
+      self.branch.into_into_dart().into_dart(),
+    ]
+    .into_dart()
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::frb_api::FrbRepoEntry {}
+impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::FrbRepoEntry>
+  for crate::frb_api::FrbRepoEntry
+{
+  fn into_into_dart(self) -> crate::frb_api::FrbRepoEntry {
+    self
+  }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::models::GestureCatalogItem {
   fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
     [
@@ -2297,6 +2998,42 @@ impl flutter_rust_bridge::IntoIntoDart<crate::models::ModuleSummary>
   }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::models::NodeRecord {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    [
+      self.node_id.into_into_dart().into_dart(),
+      self.name.into_into_dart().into_dart(),
+      self.role.into_into_dart().into_dart(),
+      self.address.into_into_dart().into_dart(),
+      self.api_key_id.into_into_dart().into_dart(),
+      self.approved.into_into_dart().into_dart(),
+    ]
+    .into_dart()
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::models::NodeRecord {}
+impl flutter_rust_bridge::IntoIntoDart<crate::models::NodeRecord> for crate::models::NodeRecord {
+  fn into_into_dart(self) -> crate::models::NodeRecord {
+    self
+  }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::models::NodeRole {
+  fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+    match self {
+      Self::Dominant => 0.into_dart(),
+      Self::Submissive => 1.into_dart(),
+      _ => unreachable!(),
+    }
+  }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::models::NodeRole {}
+impl flutter_rust_bridge::IntoIntoDart<crate::models::NodeRole> for crate::models::NodeRole {
+  fn into_into_dart(self) -> crate::models::NodeRole {
+    self
+  }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::models::SystemUiAction {
   fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
     match self {
@@ -2372,6 +3109,15 @@ impl SseEncode
 }
 
 impl SseEncode
+  for StreamSink<crate::models::ConfirmationRequest, flutter_rust_bridge::for_generated::SseCodec>
+{
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    unimplemented!("")
+  }
+}
+
+impl SseEncode
   for StreamSink<crate::models::DashboardChangeEvent, flutter_rust_bridge::for_generated::SseCodec>
 {
   // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2414,6 +3160,20 @@ impl SseEncode for String {
   }
 }
 
+impl SseEncode for crate::models::ApiKeyRecord {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <String>::sse_encode(self.id, serializer);
+    <String>::sse_encode(self.key, serializer);
+    <crate::models::AuthSubjectType>::sse_encode(self.subject_type, serializer);
+    <Vec<String>>::sse_encode(self.scopes, serializer);
+    <Option<String>>::sse_encode(self.node_id, serializer);
+    <Option<String>>::sse_encode(self.app_id, serializer);
+    <String>::sse_encode(self.created_at, serializer);
+    <bool>::sse_encode(self.revoked, serializer);
+  }
+}
+
 impl SseEncode for crate::models::AppCommand {
   // Codec=Sse (Serialization based), see doc to use other codecs
   fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2438,6 +3198,25 @@ impl SseEncode for crate::models::AppSummary {
     <String>::sse_encode(self.version, serializer);
     <String>::sse_encode(self.name, serializer);
     <bool>::sse_encode(self.initialized, serializer);
+  }
+}
+
+impl SseEncode for crate::models::AuthSubjectType {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <i32>::sse_encode(
+      match self {
+        crate::models::AuthSubjectType::Admin => 0,
+        crate::models::AuthSubjectType::Configurator => 1,
+        crate::models::AuthSubjectType::Service => 2,
+        crate::models::AuthSubjectType::Node => 3,
+        crate::models::AuthSubjectType::Application => 4,
+        _ => {
+          unimplemented!("");
+        }
+      },
+      serializer,
+    );
   }
 }
 
@@ -2526,6 +3305,17 @@ impl SseEncode for crate::models::ComponentTargetInput {
         unimplemented!("");
       }
     }
+  }
+}
+
+impl SseEncode for crate::models::ConfirmationRequest {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <String>::sse_encode(self.id, serializer);
+    <String>::sse_encode(self.action, serializer);
+    <String>::sse_encode(self.target, serializer);
+    <String>::sse_encode(self.summary, serializer);
+    <Option<String>>::sse_encode(self.requester, serializer);
   }
 }
 
@@ -2631,6 +3421,16 @@ impl SseEncode for crate::frb_api::FrbPortsSummary {
   fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
     <std::collections::HashMap<String, String>>::sse_encode(self.uart, serializer);
     <std::collections::HashMap<String, String>>::sse_encode(self.can_2, serializer);
+  }
+}
+
+impl SseEncode for crate::frb_api::FrbRepoEntry {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <String>::sse_encode(self.id, serializer);
+    <Option<String>>::sse_encode(self.name, serializer);
+    <String>::sse_encode(self.src, serializer);
+    <String>::sse_encode(self.branch, serializer);
   }
 }
 
@@ -2769,6 +3569,16 @@ impl SseEncode for Vec<crate::frb_api::FrbManifestIssue> {
   }
 }
 
+impl SseEncode for Vec<crate::frb_api::FrbRepoEntry> {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <i32>::sse_encode(self.len() as _, serializer);
+    for item in self {
+      <crate::frb_api::FrbRepoEntry>::sse_encode(item, serializer);
+    }
+  }
+}
+
 impl SseEncode for Vec<crate::models::GestureCatalogItem> {
   // Codec=Sse (Serialization based), see doc to use other codecs
   fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2805,6 +3615,16 @@ impl SseEncode for Vec<crate::models::ModuleSummary> {
     <i32>::sse_encode(self.len() as _, serializer);
     for item in self {
       <crate::models::ModuleSummary>::sse_encode(item, serializer);
+    }
+  }
+}
+
+impl SseEncode for Vec<crate::models::NodeRecord> {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <i32>::sse_encode(self.len() as _, serializer);
+    for item in self {
+      <crate::models::NodeRecord>::sse_encode(item, serializer);
     }
   }
 }
@@ -2861,6 +3681,34 @@ impl SseEncode for crate::models::ModuleSummary {
     <String>::sse_encode(self.connection_type, serializer);
     <Vec<(String, bool)>>::sse_encode(self.components, serializer);
     <Vec<crate::models::ComponentSummary>>::sse_encode(self.component_details, serializer);
+  }
+}
+
+impl SseEncode for crate::models::NodeRecord {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <String>::sse_encode(self.node_id, serializer);
+    <Option<String>>::sse_encode(self.name, serializer);
+    <crate::models::NodeRole>::sse_encode(self.role, serializer);
+    <Option<String>>::sse_encode(self.address, serializer);
+    <Option<String>>::sse_encode(self.api_key_id, serializer);
+    <bool>::sse_encode(self.approved, serializer);
+  }
+}
+
+impl SseEncode for crate::models::NodeRole {
+  // Codec=Sse (Serialization based), see doc to use other codecs
+  fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+    <i32>::sse_encode(
+      match self {
+        crate::models::NodeRole::Dominant => 0,
+        crate::models::NodeRole::Submissive => 1,
+        _ => {
+          unimplemented!("");
+        }
+      },
+      serializer,
+    );
   }
 }
 

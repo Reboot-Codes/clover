@@ -27,6 +27,7 @@
 
 pub mod plugins;
 pub mod systems;
+pub mod view_manager;
 
 use std::sync::{
   Arc,
@@ -67,6 +68,8 @@ pub struct SystemUIIPC {
   pub exit_channel: RecvSync<bevy::prelude::AppExit>,
   /// Receiver channel delivering SystemUI navigation/focus events from Zenoh IPC.
   pub input_channel: RecvSync<crate::server::renderer::models::SystemUiInputEvent>,
+  /// Receiver channel delivering Polaris widget tree updates from `appdaemon` apps.
+  pub polaris_channel: RecvSync<polaris::PolarisTreeUpdate>,
   /// Inactivity timeout after which SystemUI automatically unfocuses.
   pub focus_timeout: std::time::Duration,
   /// Optional Winit event loop proxy to wake up Bevy when shutting down.
@@ -197,6 +200,11 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
 
   app
     .init_resource::<SystemUiInputState>()
+    .init_resource::<view_manager::FocusState>()
+    .init_resource::<view_manager::PluginRegistry>()
+    .init_resource::<view_manager::PolarisSurfaces>()
+    .add_event::<view_manager::PluginInputEvent>()
+    .add_event::<view_manager::AppInputEvent>()
     .insert_resource(custom_bevy_ipc)
     .add_plugins(SensorFusion)
     .add_systems(
@@ -204,7 +212,10 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
       (
         systems::displays::display_registrar,
         systems::displays::trigger_display_readbacks,
-        process_system_ui_input,
+        view_manager::route_system_ui_input,
+        view_manager::handle_polaris_app_input,
+        view_manager::reconcile_polaris_surfaces,
+        view_manager::sync_internal_display_chrome,
         capture_event_loop_proxy,
         shutdown_system,
       ),

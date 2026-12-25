@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class RepoAppsList extends StatelessWidget {
   const RepoAppsList({super.key});

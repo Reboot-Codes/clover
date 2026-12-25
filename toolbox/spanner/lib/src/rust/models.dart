@@ -8,6 +8,54 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'models.freezed.dart';
 
+/// Persisted API key record returned by Warehouse auth endpoints.
+class ApiKeyRecord {
+  final String id;
+  final String key;
+  final AuthSubjectType subjectType;
+  final List<String> scopes;
+  final String? nodeId;
+  final String? appId;
+  final String createdAt;
+  final bool revoked;
+
+  const ApiKeyRecord({
+    required this.id,
+    required this.key,
+    required this.subjectType,
+    required this.scopes,
+    this.nodeId,
+    this.appId,
+    required this.createdAt,
+    required this.revoked,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      key.hashCode ^
+      subjectType.hashCode ^
+      scopes.hashCode ^
+      nodeId.hashCode ^
+      appId.hashCode ^
+      createdAt.hashCode ^
+      revoked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ApiKeyRecord &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          key == other.key &&
+          subjectType == other.subjectType &&
+          scopes == other.scopes &&
+          nodeId == other.nodeId &&
+          appId == other.appId &&
+          createdAt == other.createdAt &&
+          revoked == other.revoked;
+}
+
 /// Lifecycle command for AppDaemon applications.
 enum AppCommand { start, stop, restart }
 
@@ -39,6 +87,9 @@ class AppSummary {
           name == other.name &&
           initialized == other.initialized;
 }
+
+/// Subject category for a Warehouse API key.
+enum AuthSubjectType { admin, configurator, service, node, application }
 
 /// Structured log record emitted on `com/reboot-codes/clover/hub/{instance_id}/logs`.
 class CloverLogRecord {
@@ -171,6 +222,42 @@ sealed class ComponentTargetInput with _$ComponentTargetInput {
   }) = ComponentTargetInput_SpeakerTone;
   const factory ComponentTargetInput.speakerSilence() =
       ComponentTargetInput_SpeakerSilence;
+}
+
+/// Destructive-action confirmation prompt broadcast by Warehouse to SystemUI Overlay and Configurators.
+class ConfirmationRequest {
+  final String id;
+  final String action;
+  final String target;
+  final String summary;
+  final String? requester;
+
+  const ConfirmationRequest({
+    required this.id,
+    required this.action,
+    required this.target,
+    required this.summary,
+    this.requester,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      action.hashCode ^
+      target.hashCode ^
+      summary.hashCode ^
+      requester.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConfirmationRequest &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          action == other.action &&
+          target == other.target &&
+          summary == other.summary &&
+          requester == other.requester;
 }
 
 /// Lightweight change notification emitted when a watched Zenoh status/lifecycle key updates.
@@ -490,6 +577,49 @@ class ModuleSummary {
           components == other.components &&
           componentDetails == other.componentDetails;
 }
+
+/// Registered host node in a CloverHub instance.
+class NodeRecord {
+  final String nodeId;
+  final String? name;
+  final NodeRole role;
+  final String? address;
+  final String? apiKeyId;
+  final bool approved;
+
+  const NodeRecord({
+    required this.nodeId,
+    this.name,
+    required this.role,
+    this.address,
+    this.apiKeyId,
+    required this.approved,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      name.hashCode ^
+      role.hashCode ^
+      address.hashCode ^
+      apiKeyId.hashCode ^
+      approved.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NodeRecord &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          name == other.name &&
+          role == other.role &&
+          address == other.address &&
+          apiKeyId == other.apiKeyId &&
+          approved == other.approved;
+}
+
+/// Node role within a multi-node CloverHub instance.
+enum NodeRole { dominant, submissive }
 
 /// Semantic navigation and interaction actions handled by Clover SystemUI.
 enum SystemUiAction {

@@ -287,6 +287,80 @@ pub struct ComponentAlertEvent {
   pub payload_json: String,
 }
 
+/// Subject category for a Warehouse API key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthSubjectType {
+  Admin,
+  Configurator,
+  Service,
+  Node,
+  Application,
+}
+
+/// Persisted API key record returned by Warehouse auth endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiKeyRecord {
+  pub id: String,
+  pub key: String,
+  pub subject_type: AuthSubjectType,
+  #[serde(default)]
+  pub scopes: Vec<String>,
+  #[serde(default)]
+  pub node_id: Option<String>,
+  #[serde(default)]
+  pub app_id: Option<String>,
+  #[serde(default)]
+  pub created_at: String,
+  #[serde(default)]
+  pub revoked: bool,
+}
+
+/// Node role within a multi-node CloverHub instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeRole {
+  #[default]
+  Dominant,
+  Submissive,
+}
+
+/// Registered host node in a CloverHub instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeRecord {
+  pub node_id: String,
+  #[serde(default)]
+  pub name: Option<String>,
+  #[serde(default)]
+  pub role: NodeRole,
+  #[serde(default)]
+  pub address: Option<String>,
+  #[serde(default)]
+  pub api_key_id: Option<String>,
+  #[serde(default)]
+  pub approved: bool,
+}
+
+/// Destructive-action confirmation prompt broadcast by Warehouse to SystemUI Overlay and Configurators.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfirmationRequest {
+  pub id: String,
+  pub action: String,
+  pub target: String,
+  pub summary: String,
+  #[serde(default)]
+  pub requester: Option<String>,
+}
+
+/// Approval/denial response for a [`ConfirmationRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfirmationResponse {
+  pub id: String,
+  pub approved: bool,
+  #[serde(default)]
+  pub responder: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

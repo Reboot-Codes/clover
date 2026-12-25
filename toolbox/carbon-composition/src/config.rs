@@ -3,7 +3,14 @@
 //! Shared schema, parsing, validation, serialization, and migration helpers for
 //! Clover's `config.json` / `config.jsonc` configuration files.
 
-use std::collections::HashMap;
+use std::collections::{
+  HashMap,
+  HashSet,
+};
+use std::path::{
+  Path,
+  PathBuf,
+};
 
 use serde::de::DeserializeOwned;
 use serde::{
@@ -16,7 +23,18 @@ use thiserror::Error;
 /// Canonical repository identifier for the default C.O.R.E. repository.
 pub const DEFAULT_CORE_REPO_ID: &str = "com.reboot-codes.clover.core";
 
-/// Errors produced when parsing, validating, or serializing a Clover `config.json`.
+/// Default `imports` glob list applied on top of `config.json`.
+pub const DEFAULT_CONFIG_IMPORTS: &[&str] = &["./config.d/patch-*.json"];
+
+/// Returns the default `imports` list (`["./config.d/patch-*.json"]`).
+pub fn default_imports() -> Vec<String> {
+  DEFAULT_CONFIG_IMPORTS
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect()
+}
+
+/// Errors produced when parsing, validating, merging, or serializing a Clover `config.json`.
 #[derive(Debug, Error)]
 pub enum ConfigError {
   /// Failed to parse JSON/JSONC configuration input.
@@ -25,6 +43,12 @@ pub enum ConfigError {
   /// Failed to serialize configuration output.
   #[error("Config JSON serialize error: {0}")]
   Serialize(String),
+  /// Filesystem I/O or glob expansion error.
+  #[error("Config I/O error: {0}")]
+  Io(String),
+  /// Validation error rejecting a candidate configuration or patch.
+  #[error("Config validation failed: {0}")]
+  Validation(String),
 }
 
 /// Repository source entry in `config.json` (`repos` map).
@@ -138,6 +162,161 @@ pub fn validate_config_str(input: &str) -> Result<ConfigValidationReport, Config
   Ok(validate_config_value(&val))
 }
 
+/// Applies an RFC 7396 JSON Merge Patch (`patch`) onto `base` in place.
+///
+/// - When `patch` is a JSON object, keys with `null` values are removed from `base`,
+///   and nested objects are merged recursively.
+/// - Non-object `patch` values (and arrays) replace `base` directly.
+pub fn merge_json(base: &mut Value, patch: &Value) {
+  match (base, patch) {
+    (Value::Object(base_map), Value::Object(patch_map)) => {
+      for (k, v) in patch_map {
+        if v.is_null() {
+          base_map.remove(k);
+        } else if let Some(existing) = base_map.get_mut(k) {
+          merge_json(existing, v);
+        } else {
+          let mut inserted = Value::Null;
+          merge_json(&mut inserted, v);
+          base_map.insert(k.clone(), inserted);
+        }
+      }
+    }
+    (base_slot, patch_val) => {
+      *base_slot = patch_val.clone();
+    }
+  }
+}
+
+/// Resolves and merges all `imports` patterns declared on `base_val` (defaulting to
+/// [`DEFAULT_CONFIG_IMPORTS`] when `imports` is omitted) relative to `base_dir`.
+///
+/// Matched files are applied in sorted lexicographical path order. Returns the list
+/// of imported file paths that were merged.
+pub fn resolve_imports(base_dir: &Path, base_val: &mut Value) -> Result<Vec<PathBuf>, ConfigError> {
+  let patterns: Vec<String> = base_val
+    .get("imports")
+    .and_then(|v| v.as_array())
+    .map(|arr| {
+      arr
+        .iter()
+        .filter_map(|v| v.as_str().map(ToString::to_string))
+        .collect()
+    })
+    .unwrap_or_else(default_imports);
+
+  let mut imported_paths = Vec::new();
+  let mut seen = HashSet::new();
+
+  for pattern in patterns {
+    let full_pattern = if Path::new(&pattern).is_absolute() {
+      pattern
+    } else {
+      base_dir.join(&pattern).to_string_lossy().into_owned()
+    };
+
+    let entries = glob::glob(&full_pattern)
+      .map_err(|e| ConfigError::Io(format!("Invalid import glob '{full_pattern}': {e}")))?;
+
+    let mut matched: Vec<PathBuf> = entries.filter_map(Result::ok).collect();
+    matched.sort();
+
+    for path in matched {
+      if !path.is_file() {
+        continue;
+      }
+      let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+      if !seen.insert(canonical) {
+        continue;
+      }
+      let contents = std::fs::read_to_string(&path)
+        .map_err(|e| ConfigError::Io(format!("Failed to read import '{}': {e}", path.display())))?;
+      let patch_val: Value = parse_config(&contents)?;
+      merge_json(base_val, &patch_val);
+      imported_paths.push(path);
+    }
+  }
+
+  Ok(imported_paths)
+}
+
+/// Loads `config_path`, merges all resolved `imports` (including `./config.d/patch-*.json`),
+/// and deserializes the resulting effective configuration into `T`.
+pub fn load_layered_config<T: DeserializeOwned>(
+  config_path: &Path,
+) -> Result<(T, Value, Vec<PathBuf>), ConfigError> {
+  let contents = std::fs::read_to_string(config_path)
+    .map_err(|e| ConfigError::Io(format!("Failed to read '{}': {e}", config_path.display())))?;
+  let mut effective: Value = parse_config(&contents)?;
+  let base_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
+  let imported = resolve_imports(base_dir, &mut effective)?;
+  let typed = serde_json::from_value::<T>(effective.clone())
+    .map_err(|e| ConfigError::Parse(format!("Effective config deserialization failed: {e}")))?;
+  Ok((typed, effective, imported))
+}
+
+/// Validates and persists a scoped RFC 7396 Merge Patch to
+/// `{data_dir}/config.d/patch-{scope}.json`.
+///
+/// Merges `patch` into any existing `patch-{scope}.json`, verifies the resulting
+/// effective configuration (`base_config_path` + imports + updated patch) passes
+/// [`validate_config_value`], and writes the scoped patch file.
+pub fn apply_scoped_patch(
+  base_config_path: &Path,
+  data_dir: &Path,
+  scope: &str,
+  patch: &Value,
+) -> Result<(PathBuf, Value), ConfigError> {
+  if scope.is_empty()
+    || !scope
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+  {
+    return Err(ConfigError::Validation(format!(
+      "Invalid patch scope '{scope}'; expected [a-zA-Z0-9_-]+"
+    )));
+  }
+  if !patch.is_object() {
+    return Err(ConfigError::Validation(
+      "Scoped config patch must be a JSON object.".to_string(),
+    ));
+  }
+
+  let config_dir = data_dir.join("config.d");
+  let patch_path = config_dir.join(format!("patch-{scope}.json"));
+
+  let mut scoped_patch = if patch_path.exists() {
+    let existing = std::fs::read_to_string(&patch_path)
+      .map_err(|e| ConfigError::Io(format!("Failed to read '{}': {e}", patch_path.display())))?;
+    parse_config::<Value>(&existing)?
+  } else {
+    Value::Object(Default::default())
+  };
+
+  merge_json(&mut scoped_patch, patch);
+
+  // Validate candidate effective config before persisting.
+  let base_contents = std::fs::read_to_string(base_config_path)
+    .map_err(|e| ConfigError::Io(format!("Failed to read '{}': {e}", base_config_path.display())))?;
+  let mut candidate: Value = parse_config(&base_contents)?;
+  let base_dir = base_config_path.parent().unwrap_or_else(|| Path::new("."));
+  let _ = resolve_imports(base_dir, &mut candidate)?;
+  merge_json(&mut candidate, &scoped_patch);
+
+  let report = validate_config_value(&candidate);
+  if !report.valid {
+    return Err(ConfigError::Validation(report.errors.join("; ")));
+  }
+
+  std::fs::create_dir_all(&config_dir)
+    .map_err(|e| ConfigError::Io(format!("Failed to create '{}': {e}", config_dir.display())))?;
+  let serialized = serialize_config(&scoped_patch, true)?;
+  std::fs::write(&patch_path, serialized.as_bytes())
+    .map_err(|e| ConfigError::Io(format!("Failed to write '{}': {e}", patch_path.display())))?;
+
+  Ok((patch_path, candidate))
+}
+
 /// Migrates `repos` and `modman.static_modules` / `modman.static_components` entries
 /// from a backup `config.json.bak` JSON object into `target`, preserving existing keys
 /// in `target` and ensuring [`DEFAULT_CORE_REPO_ID`] is present.
@@ -212,5 +391,47 @@ mod tests {
     assert!(target["repos"].get(DEFAULT_CORE_REPO_ID).is_some());
     assert!(target["repos"].get("custom.repo").is_some());
     assert!(target["modman"]["static_modules"].get("blinkie").is_some());
+  }
+
+  #[test]
+  fn test_layered_imports_and_scoped_patch() {
+    let dir = std::env::temp_dir().join(format!("clover_cfg_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("config.d")).unwrap();
+
+    let base_path = dir.join("config.json");
+    std::fs::write(
+      &base_path,
+      r#"{
+        "instance_id": "inst-1",
+        "repos": {},
+        "modman": { "restart_gestures": false },
+        "renderer": { "mirror_displays": false }
+      }"#,
+    )
+    .unwrap();
+
+    std::fs::write(
+      dir.join("config.d/patch-renderer.json"),
+      r#"{ "renderer": { "mirror_displays": true } }"#,
+    )
+    .unwrap();
+
+    let (loaded, _eff, imported): (Value, Value, Vec<PathBuf>) =
+      load_layered_config(&base_path).unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(loaded["renderer"]["mirror_displays"], true);
+
+    let (_patch_path, candidate) = apply_scoped_patch(
+      &base_path,
+      &dir,
+      "modman",
+      &json!({ "modman": { "restart_gestures": true } }),
+    )
+    .unwrap();
+    assert_eq!(candidate["modman"]["restart_gestures"], true);
+    assert_eq!(candidate["renderer"]["mirror_displays"], true);
+
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }

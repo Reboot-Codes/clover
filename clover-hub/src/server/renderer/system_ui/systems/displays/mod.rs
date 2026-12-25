@@ -18,6 +18,10 @@ use crate::server::modman::components::video::displays::models::{
 };
 
 use crate::server::renderer::system_ui::{
+  view_manager::{
+    Composition,
+    ContentViewport,
+  },
   AnyDisplayComponent,
   SystemUIIPC,
 };
@@ -287,6 +291,7 @@ pub fn display_registrar(
               let layer_idx = *next_layer;
               let layer = RenderLayers::layer(layer_idx);
 
+              let internal = display_id.contains("internal");
               // Spawn offscreen Camera3d rendering to this texture
               commands.spawn((
                 Camera3d::default(),
@@ -300,6 +305,8 @@ pub fn display_registrar(
                 DisplayCamera {
                   id: display_id.clone(),
                 },
+                Composition::new(internal),
+                ContentViewport::compute(width as u32, height as u32, internal),
               ));
 
               let target_fps = physical_display_component.target_fps.unwrap_or(24).max(24);
@@ -554,9 +561,10 @@ pub fn on_display_readback_complete(
     .unwrap_or_default()
     .as_millis() as u64;
 
-  // Small matrix displays (e.g. 16x16 NeoPixels) publish raw uncompressed RGB;
-  // larger displays (Spanner viewport / 720p) use TurboJPEG.
-  let encoded = if width_usize * height_usize <= 1024 {
+  // Smaller displays (up to ~256x256, e.g. NeoPixel matrices and small OLEDs)
+  // publish raw uncompressed RGB so pixel art and small UI text stay lossless.
+  // Larger displays (e.g. 720p Spanner viewports) use high-quality 4:4:4 TurboJPEG.
+  let encoded = if width_usize * height_usize <= 65_536 {
     rgb_buffer.clear();
     rgb_buffer.reserve(width_usize * height_usize * 3);
     for px in src_slice.chunks_exact(4) {
@@ -571,7 +579,7 @@ pub fn on_display_readback_complete(
       height: height_usize,
       format: turbojpeg::PixelFormat::RGBA,
     };
-    turbojpeg::compress(image, 85, turbojpeg::Subsamp::Sub2x2)
+    turbojpeg::compress(image, 95, turbojpeg::Subsamp::None)
       .map(|buf| (FrameEncoding::Jpeg, buf.to_vec()))
   };
 

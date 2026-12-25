@@ -1,0 +1,10 @@
+[package]
+name = "polaris"
+version = "0.1.0"
+edition = "2021"
+description = "Declarative widget and Taffy layout composition engine for Clover SystemUI"
+
+[dependencies]
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = "1.0"
+taffy = "0.7"

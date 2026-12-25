@@ -5,11 +5,11 @@
 //! ## Zenoh Endpoints
 //!
 //! ### Publishers
-//! - `com/reboot-codes/clover/server/appdaemon/status`: Emits AppDaemon initialization and readiness states.
+//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/status`: Emits AppDaemon initialization and readiness states.
 //!   Implemented by [`appd_main`].
 //!
 //! ### Subscribers
-//! - `com/reboot-codes/clover/server/appdaemon/**`: Ingests container and application control events.
+//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/**`: Ingests container and application control events.
 //!   Implemented by [`ipc::handle_ipc`].
 
 
@@ -68,9 +68,13 @@ pub async fn appd_main(
 ) {
   info!("Starting AppDaemon...");
 
-  let (docker_path, instance_id) = {
+  let (docker_path, instance_id, primary_api_key) = {
     let cfg = store.config.lock().await;
-    (cfg.docker_daemon.clone(), cfg.instance_id.clone())
+    (
+      cfg.docker_daemon.clone(),
+      cfg.instance_id.clone(),
+      cfg.primary_api_key.clone(),
+    )
   };
   let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
   // TODO: Move to parameterized config from store!
@@ -79,23 +83,10 @@ pub async fn appd_main(
       info!("Connected to docker on {}!", docker_path.clone());
       let docker = Arc::new(docker_conn);
 
-      let endpoint = format!("[\"tcp/localhost:{port}\"]");
-      let config_ret = configure_zenoh(vec![
-        ("connect/endpoints", &endpoint),
-        (
-          "timestamping/enabled",
-          r#"{ router: true, peer: true, client: true }"#,
-        ),
-        ("mode", "\"client\""),
-      ]);
-
-      match config_ret {
-        Ok(zenoh_config) => {
-          debug!("Connecting to Zenoh...");
-
-          match zenoh::open(zenoh_config).await {
-            Ok(raw_session) => {
-              let session = Arc::new(raw_session);
+      debug!("Connecting to Zenoh...");
+      match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await {
+        Ok(raw_session) => {
+          let session = Arc::new(raw_session);
               debug!("Connected to Zenoh!");
 
               let status_publisher = session
@@ -106,7 +97,8 @@ pub async fn appd_main(
 
               let ipc_token = cancellation_tokens.0.clone();
               let ipc_session = session.clone();
-              let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session));
+              let ipc_evt_id = evt_id.clone();
+              let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session, ipc_evt_id));
 
               let init_session = session.clone();
               let init_store = Arc::new(store.clone());
@@ -207,11 +199,6 @@ pub async fn appd_main(
               error!("FATAL: Failed to connect to zenoh due to:\n{err}");
             }
           }
-        }
-        Err(err) => {
-          error!("FATAL: Failed to write configuration for zenoh connection due to:\n{err}");
-        }
-      }
     }
     Err(e) => {
       error!(

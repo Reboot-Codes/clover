@@ -22,7 +22,10 @@ use tokio::time;
 use tokio_util::sync::CancellationToken;
 
 use crate::logging::setup_logging;
-use crate::server::server_main;
+use crate::server::{
+  run_standalone_service,
+  server_main,
+};
 
 pub struct Empty {}
 
@@ -43,7 +46,13 @@ pub fn cli() -> Command {
         .args_conflicts_with_subcommands(true)
         .flatten_help(true)
         .args(server_args())
-        .subcommand(Command::new("server").args(server_args())),
+        .subcommand(Command::new("server").args(server_args()))
+        .subcommand(Command::new("warehouse").args(standalone_service_args()))
+        .subcommand(Command::new("modman").args(standalone_service_args()))
+        .subcommand(Command::new("renderer").args(standalone_service_args()))
+        .subcommand(Command::new("inference_engine").args(standalone_service_args()))
+        .subcommand(Command::new("inference-engine").args(standalone_service_args()))
+        .subcommand(Command::new("appdaemon").args(standalone_service_args())),
     )
 }
 
@@ -76,8 +85,33 @@ pub fn mirror_displays_arg() -> Arg {
     .help("Mirror proxied displays on desktop preview windows")
 }
 
+pub fn submissive_arg() -> Arg {
+  Arg::new("submissive")
+    .long("submissive")
+    .required(false)
+    .action(clap::ArgAction::SetTrue)
+    .help("Run in submissive node mode, fetching compiled config from @master Warehouse")
+}
+
+pub fn master_endpoint_arg() -> Arg {
+  Arg::new("master_endpoint")
+    .long("master-endpoint")
+    .required(false)
+    .help("Optional Zenoh endpoint of the Dominant node (e.g. tcp/192.168.1.10:6699)")
+}
+
 pub fn server_args() -> Vec<Arg> {
   vec![data_dir_arg(), port_arg(), mirror_displays_arg()]
+}
+
+pub fn standalone_service_args() -> Vec<Arg> {
+  vec![
+    data_dir_arg(),
+    port_arg(),
+    mirror_displays_arg(),
+    submissive_arg(),
+    master_endpoint_arg(),
+  ]
 }
 
 pub fn unwrap_port_arg(arg: Result<u16, ParseIntError>) -> u16 {
@@ -274,6 +308,62 @@ pub async fn run(big_boy_token: CancellationToken) {
             }
           }
 
+          return;
+        }
+        (name, sub_matches)
+          if matches!(
+            name,
+            "warehouse" | "modman" | "renderer" | "inference_engine" | "inference-engine" | "appdaemon"
+          ) =>
+        {
+          let logging_provider = setup_logging(true);
+          info!("Starting CloverHub standalone service `{name}`!");
+          let from_server_token = CancellationToken::new();
+          let server_cancellation_token_clone = from_server_token.clone();
+          let cancellation_token = CancellationToken::new();
+          let data_dir = sub_matches
+            .get_one::<String>("data_dir")
+            .expect("Default set in Clap.");
+          let port = unwrap_port_arg(
+            sub_matches
+              .get_one::<String>("port")
+              .expect("Default provided in Clap.")
+              .parse::<u16>(),
+          );
+          let mirror_displays = sub_matches.get_flag("mirror_displays");
+          let submissive = sub_matches.get_flag("submissive");
+          let master_endpoint = sub_matches.get_one::<String>("master_endpoint").cloned();
+
+          let svc_name = name.to_string();
+          let server_token = cancellation_token.clone();
+          let server_handle = tokio::task::spawn(async move {
+            run_standalone_service(
+              &svc_name,
+              data_dir,
+              port,
+              mirror_displays,
+              submissive,
+              master_endpoint,
+              server_token,
+              from_server_token,
+            )
+            .await;
+          });
+
+          let signal_handle = get_signal_handle(
+            big_boy_token.clone(),
+            cancellation_token,
+            Some(server_cancellation_token_clone),
+          );
+
+          tokio::select! {
+            _ = server_handle => {
+              info!("Standalone service `{name}` completed exit.");
+            }
+            _ = signal_handle => {}
+          }
+
+          let _ = logging_provider.shutdown();
           return;
         }
         (name, _) => {

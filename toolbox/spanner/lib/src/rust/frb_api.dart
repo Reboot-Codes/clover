@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 import 'models.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client_slot`, `current_client`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client_slot`, `current_client`, `forward_broadcast`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Discovers CloverHub instances on the provided Zenoh endpoints (or local scouting if empty).
 Future<List<DiscoveredInstance>> frbDiscoverInstances({
@@ -26,6 +26,20 @@ Future<void> frbConnect({
 }) => RustLib.instance.api.crateFrbApiFrbConnect(
   endpoints: endpoints,
   instanceId: instanceId,
+);
+
+/// Connects the active CarbonSteel session to `instance_id` using optional
+/// Zenoh `auth_usrpwd` credentials (`auth_id`, `api_key`).
+Future<void> frbConnectWithAuth({
+  required List<String> endpoints,
+  required String instanceId,
+  String? authId,
+  String? apiKey,
+}) => RustLib.instance.api.crateFrbApiFrbConnectWithAuth(
+  endpoints: endpoints,
+  instanceId: instanceId,
+  authId: authId,
+  apiKey: apiKey,
 );
 
 /// Disconnects the active CarbonSteel session.
@@ -141,6 +155,84 @@ Stream<DisplayFrameEvent> frbSubscribeDisplayFrame({
 Stream<GestureStatusEvent> frbSubscribeGestureStatus() =>
     RustLib.instance.api.crateFrbApiFrbSubscribeGestureStatus();
 
+/// Pairs this Spanner client with the active CloverHub instance using `primary_api_key`.
+Future<ApiKeyRecord> frbPairWithInstance({
+  required String primaryApiKey,
+  String? id,
+  required List<String> scopes,
+}) => RustLib.instance.api.crateFrbApiFrbPairWithInstance(
+  primaryApiKey: primaryApiKey,
+  id: id,
+  scopes: scopes,
+);
+
+/// Lists configured repositories from Warehouse.
+Future<List<FrbRepoEntry>> frbListRepos() =>
+    RustLib.instance.api.crateFrbApiFrbListRepos();
+
+/// Adds or updates a repository in Warehouse (`./config.d/patch-repos.json`).
+Future<void> frbUpsertRepo({
+  required String id,
+  String? name,
+  required String src,
+  required String branch,
+}) => RustLib.instance.api.crateFrbApiFrbUpsertRepo(
+  id: id,
+  name: name,
+  src: src,
+  branch: branch,
+);
+
+/// Removes a repository from Warehouse (triggers dual confirmation).
+Future<void> frbRemoveRepo({required String id}) =>
+    RustLib.instance.api.crateFrbApiFrbRemoveRepo(id: id);
+
+/// Lists registered host nodes from Warehouse.
+Future<List<NodeRecord>> frbListNodes() =>
+    RustLib.instance.api.crateFrbApiFrbListNodes();
+
+/// Removes a host node from Warehouse (triggers dual confirmation).
+Future<void> frbRemoveNode({required String nodeId}) =>
+    RustLib.instance.api.crateFrbApiFrbRemoveNode(nodeId: nodeId);
+
+/// Issues a scoped API key via Warehouse.
+Future<ApiKeyRecord> frbIssueApiKey({
+  required AuthSubjectType subjectType,
+  required List<String> scopes,
+  String? id,
+  String? nodeId,
+  String? appId,
+}) => RustLib.instance.api.crateFrbApiFrbIssueApiKey(
+  subjectType: subjectType,
+  scopes: scopes,
+  id: id,
+  nodeId: nodeId,
+  appId: appId,
+);
+
+/// Revokes a previously issued API key via Warehouse.
+Future<bool> frbRevokeApiKey({required String id}) =>
+    RustLib.instance.api.crateFrbApiFrbRevokeApiKey(id: id);
+
+/// Streams destructive-action confirmation requests from Warehouse into Dart.
+Stream<ConfirmationRequest> frbSubscribeConfirmationRequests() =>
+    RustLib.instance.api.crateFrbApiFrbSubscribeConfirmationRequests();
+
+/// Responds to a pending Warehouse confirmation request.
+Future<bool> frbRespondToConfirmation({
+  required String id,
+  required bool approved,
+  String? responder,
+}) => RustLib.instance.api.crateFrbApiFrbRespondToConfirmation(
+  id: id,
+  approved: approved,
+  responder: responder,
+);
+
+/// Requests a service restart on `{instance_id}/{service}/restart`.
+Future<void> frbRestartService({required String service}) =>
+    RustLib.instance.api.crateFrbApiFrbRestartService(service: service);
+
 /// FRB-serializable active gesture stacks and JSON-encoded state map.
 class FrbActiveGesturesState {
   final List<String> foreground;
@@ -231,4 +323,33 @@ class FrbPortsSummary {
           runtimeType == other.runtimeType &&
           uart == other.uart &&
           can2 == other.can2;
+}
+
+/// FRB-serializable repository configuration entry.
+class FrbRepoEntry {
+  final String id;
+  final String? name;
+  final String src;
+  final String branch;
+
+  const FrbRepoEntry({
+    required this.id,
+    this.name,
+    required this.src,
+    required this.branch,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ src.hashCode ^ branch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FrbRepoEntry &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          src == other.src &&
+          branch == other.branch;
 }

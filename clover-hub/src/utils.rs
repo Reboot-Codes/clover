@@ -135,3 +135,41 @@ pub fn configure_zenoh(
     }
   }
 }
+
+/// Opens an authenticated local Zenoh client session against `tcp/localhost:{port}`,
+/// falling back to an unauthenticated session if the running router does not have
+/// `auth_usrpwd` enabled.
+pub async fn open_zenoh_client(
+  port: u16,
+  auth: Option<(&str, &str)>,
+) -> Result<zenoh::Session, Box<dyn std::error::Error + Send + Sync>> {
+  let endpoint = format!("[\"tcp/localhost:{port}\"]");
+  let base_steps = vec![
+    ("connect/endpoints", endpoint.as_str()),
+    (
+      "timestamping/enabled",
+      r#"{ router: true, peer: true, client: true }"#,
+    ),
+    ("mode", "\"client\""),
+  ];
+
+  if let Some((user, password)) = auth.filter(|(u, p)| !u.is_empty() && !p.is_empty()) {
+    let user_json = serde_json::to_string(user)?;
+    let pass_json = serde_json::to_string(password)?;
+    let mut auth_steps = base_steps.clone();
+    auth_steps.push(("transport/auth/usrpwd/user", &user_json));
+    auth_steps.push(("transport/auth/usrpwd/password", &pass_json));
+    let auth_cfg = configure_zenoh(auth_steps)?;
+    match zenoh::open(auth_cfg).await {
+      Ok(session) => return Ok(session),
+      Err(e) => {
+        tracing::warn!(
+          "Authenticated Zenoh client open failed ({e}); retrying without auth_usrpwd"
+        );
+      }
+    }
+  }
+
+  let cfg = configure_zenoh(base_steps)?;
+  zenoh::open(cfg).await
+}

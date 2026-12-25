@@ -161,31 +161,38 @@ pub async fn modman_main(
 ) {
   info!("Starting ModMan...");
   let evt_id = store.evt_id();
+  let primary_api_key = store.config.lock().await.primary_api_key.clone();
 
-  let endpoint = format!("[\"tcp/localhost:{port}\"]");
-  let config_ret = configure_zenoh(vec![
-    ("connect/endpoints", &endpoint),
-    (
-      "timestamping/enabled",
-      r#"{ router: true, peer: true, client: true }"#,
-    ),
-    ("mode", "\"client\""),
-  ]);
-
-  match config_ret {
-    Ok(zenoh_config) => {
-      debug!("Connecting to Zenoh...");
-
-      match zenoh::open(zenoh_config).await {
-        Ok(raw_session) => {
-          let session = Arc::new(raw_session);
+  debug!("Connecting to Zenoh...");
+  match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await {
+    Ok(raw_session) => {
+      let session = Arc::new(raw_session);
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
             .declare_publisher(format!("{evt_id}/status"))
-            .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();
+          let current_status = Arc::new(tokio::sync::RwLock::new("starting".to_string()));
+          let status_query_state = current_status.clone();
+          let status_query_topic = format!("{evt_id}/status");
+          let status_query_session = session.clone();
+          let status_query_token = cancellation_tokens.0.clone();
+          let _status_query_handle = tokio::task::spawn(async move {
+            if let Ok(queryable) = status_query_session
+              .declare_queryable(&status_query_topic)
+              .await
+            {
+              status_query_token
+                .run_until_cancelled(async move {
+                  while let Ok(query) = queryable.recv_async().await {
+                    let status = status_query_state.read().await.clone();
+                    let _ = query.reply(&status_query_topic, status).await;
+                  }
+                })
+                .await;
+            }
+          });
 
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
@@ -214,6 +221,8 @@ pub async fn modman_main(
             .0
             .run_until_cancelled(async move {
               let config = init_store.config.lock().await;
+              let node_role = config.node_role;
+              let self_node_id = config.node_id.clone();
               let static_modules = &config.modman.static_modules;
               let static_components = &config.modman.static_components;
               let mut modules_to_init: HashMap<String, Module> = {
@@ -221,7 +230,18 @@ pub async fn modman_main(
                 let modules = init_store.modules.lock().await;
 
                 for (module_id, module_config) in modules.iter() {
-                  hashmap.insert(module_id.clone(), module_config.clone());
+                  let belongs_to_self = match node_role {
+                    crate::server::warehouse::config::models::NodeRole::Dominant => {
+                      module_config.node_id.is_none()
+                        || (self_node_id.is_some() && module_config.node_id == self_node_id)
+                    }
+                    crate::server::warehouse::config::models::NodeRole::Submissive => {
+                      self_node_id.is_some() && module_config.node_id == self_node_id
+                    }
+                  };
+                  if belongs_to_self {
+                    hashmap.insert(module_id.clone(), module_config.clone());
+                  }
                 }
 
                 hashmap
@@ -235,7 +255,18 @@ pub async fn modman_main(
                   static_modules.len()
                 );
                 for (module_id, module) in static_modules {
-                  modules_to_init.insert(module_id.clone(), module.clone());
+                  let belongs_to_self = match node_role {
+                    crate::server::warehouse::config::models::NodeRole::Dominant => {
+                      module.node_id.is_none()
+                        || (self_node_id.is_some() && module.node_id == self_node_id)
+                    }
+                    crate::server::warehouse::config::models::NodeRole::Submissive => {
+                      self_node_id.is_some() && module.node_id == self_node_id
+                    }
+                  };
+                  if belongs_to_self {
+                    modules_to_init.insert(module_id.clone(), module.clone());
+                  }
                 }
               } else {
                 debug!("No statically defined modules to put into store, skipping!");
@@ -290,6 +321,7 @@ pub async fn modman_main(
           if let Some((modules_initialized, total_modules)) = init_results {
             if modules_initialized != total_modules {
               warn!("initialized {modules_initialized} out of {total_modules} module(s)!");
+              *current_status.write().await = "ready:incomplete".to_string();
               status_publisher
                 .put("ready:incomplete")
                 .await
@@ -298,6 +330,7 @@ pub async fn modman_main(
               if modules_initialized != 0 {
                 info!("initialized all {modules_initialized} module(s)");
               }
+              *current_status.write().await = "ready".to_string();
               status_publisher
                 .put("ready")
                 .await
@@ -355,11 +388,6 @@ pub async fn modman_main(
         Err(err) => {
           error!("FATAL: Failed to connect to zenoh due to:\n{err}");
         }
-      }
-    }
-    Err(err) => {
-      error!("FATAL: Failed to write configuration for zenoh connection due to:\n{err}")
-    }
   }
 
   cancellation_tokens.1.cancel();

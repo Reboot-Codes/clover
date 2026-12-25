@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:spanner/components/pairing_qr_scanner.dart';
 import 'package:spanner/components/window_controls.dart';
 import 'package:spanner/services/clover_state.dart';
 
@@ -160,6 +161,15 @@ class LandingPage extends ConsumerWidget {
                                                 ],
                                               ),
                                             ),
+                                            FilledButton.tonalIcon(
+                                              onPressed: () => showPairingQrDialog(
+                                                context,
+                                                ref,
+                                                navigateOnSuccess: true,
+                                              ),
+                                              icon: const Icon(Icons.qr_code_scanner, size: 18),
+                                              label: const Text("Scan QR"),
+                                            ),
                                           ],
                                         ),
                                       ],
@@ -288,6 +298,15 @@ class LandingPage extends ConsumerWidget {
                                                   ),
                                                 ],
                                               ),
+                                            ),
+                                            FilledButton.tonalIcon(
+                                              onPressed: () => showPairingQrDialog(
+                                                context,
+                                                ref,
+                                                navigateOnSuccess: true,
+                                              ),
+                                              icon: const Icon(Icons.qr_code_scanner, size: 18),
+                                              label: const Text("Scan QR"),
                                             ),
                                           ],
                                         ),

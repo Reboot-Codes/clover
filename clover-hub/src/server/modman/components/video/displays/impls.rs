@@ -43,20 +43,40 @@ async fn wait_for_renderer(
   // Subscribe and wait with timeout
   let subscriber = session
     .declare_subscriber(&status_topic)
-    .history(HistoryConfig::default().detect_late_publishers())
-    .recovery(RecoveryConfig::default().heartbeat())
     .await
     .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-  let wait_result = tokio::time::timeout(Duration::from_secs(5), async {
-    while let Ok(sample) = subscriber.recv_async().await {
-      if let Ok(status) = sample.payload().try_to_string() {
-        if status.starts_with("ready") {
-          return Ok(status.to_string());
+  let wait_result = tokio::time::timeout(Duration::from_secs(15), async {
+    let mut poll = tokio::time::interval(Duration::from_millis(250));
+    loop {
+      tokio::select! {
+        res = subscriber.recv_async() => {
+          match res {
+            Ok(sample) => {
+              if let Ok(status) = sample.payload().try_to_string() {
+                if status.starts_with("ready") {
+                  return Ok(status.to_string());
+                }
+              }
+            }
+            Err(_) => return Err(anyhow::anyhow!("Subscriber channel closed before renderer became ready")),
+          }
+        }
+        _ = poll.tick() => {
+          if let Ok(replies) = session.get(&status_topic).await {
+            if let Ok(Ok(reply)) = tokio::time::timeout(Duration::from_millis(150), replies.recv_async()).await {
+              if let Ok(sample) = reply.result() {
+                if let Ok(status) = sample.payload().try_to_string() {
+                  if status.starts_with("ready") {
+                    return Ok(status.to_string());
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
-    Err(anyhow::anyhow!("Subscriber channel closed before renderer became ready"))
   })
   .await;
 
@@ -67,7 +87,7 @@ async fn wait_for_renderer(
     }
     Ok(Err(e)) => Err(e),
     Err(_) => Err(anyhow::anyhow!(
-      "Timed out after 5s waiting for renderer to initialize for display component {component_id}"
+      "Timed out after 15s waiting for renderer to initialize for display component {component_id}"
     )),
   }
 }

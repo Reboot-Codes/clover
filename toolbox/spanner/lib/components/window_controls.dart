@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class WindowControls extends StatelessWidget {
   const WindowControls({super.key});

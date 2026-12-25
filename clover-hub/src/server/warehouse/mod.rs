@@ -21,13 +21,23 @@
 //!   Implemented by [`storage::ZenohStorageService`].
 
 
+pub mod auth;
 pub mod config;
 pub mod ipc;
 pub mod models;
 pub mod repos;
 pub mod storage;
+pub mod zenoh_router;
 
-use config::models::Config;
+use auth::{
+  load_auth_state,
+  load_nodes_state,
+  sync_zenoh_auth_and_acl,
+};
+use config::models::{
+  Config,
+  NodeRole,
+};
 use models::WarehouseStore;
 use os_path::OsPath;
 use repos::{
@@ -35,18 +45,17 @@ use repos::{
   update_repo_dir_structure,
 };
 use simple_error::SimpleError;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::fs;
-use tokio::io::{
-  AsyncReadExt,
-  AsyncWriteExt,
-};
+use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use tracing::{
   debug,
   error,
   info,
   instrument,
+  warn,
 };
 use zenoh_ext::{
   AdvancedPublisherBuilderExt,
@@ -107,34 +116,26 @@ pub async fn setup_warehouse(data_dir: String, store: Arc<WarehouseStore>) -> Re
 
   // Read configuration and load defaults otherwise
   let config_file_path = warehouse_path.join("/config.json");
+  let std_config_path = PathBuf::from(config_file_path.to_string());
   match err {
     Some(_) => {}
     None => {
       if !config_file_path.exists() {
-        match fs::File::create(config_file_path.clone()).await {
-          Ok(mut file) => {
-          match file
-            .write_all(
-              carbon_composition::config::serialize_config::<Config>(&Default::default(), true)
-                .unwrap()
-                .as_bytes(),
-            )
-            .await
-            {
-              Ok(_) => {
-                info!("Wrote default config!");
-              }
-              Err(e) => {
-                err = Some(Error::FailedToWriteToConfigFile {
-                  error: SimpleError::from(e),
-                })
-              }
-            }
+        let default_json =
+          carbon_composition::config::serialize_config::<Config>(&Default::default(), true)
+            .unwrap();
+        match fs::write(&std_config_path, default_json.as_bytes()).await {
+          Ok(_) => {
+            info!("Wrote default config!");
           }
           Err(e) => {
-            err = Some(Error::FailedToCreateConfigFile {
-              error: SimpleError::from(e),
-            })
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+              warn!("config.json is read-only or not creatable ({e}); continuing with layered patches/defaults.");
+            } else {
+              err = Some(Error::FailedToWriteToConfigFile {
+                error: SimpleError::from(e),
+              });
+            }
           }
         }
       }
@@ -144,46 +145,52 @@ pub async fn setup_warehouse(data_dir: String, store: Arc<WarehouseStore>) -> Re
   match err {
     Some(_) => {}
     None => {
-      match fs::File::open(config_file_path.clone()).await {
-        Ok(mut config_file) => {
-          let mut contents = String::new();
+      let data_dir_path = PathBuf::from(data_dir.clone());
+      let load_res = if std_config_path.exists() {
+        carbon_composition::config::load_layered_config::<Config>(&std_config_path)
+          .map(|(cfg, _, _)| cfg)
+      } else {
+        Ok(Config::default())
+      };
 
-          // TODO: Add repair option to fix broken config files.
-          match config_file.read_to_string(&mut contents).await {
-            Ok(_) => match carbon_composition::config::parse_config::<Config>(&contents) {
-              Ok(mut config_values) => {
-                if config_values.instance_id.trim().is_empty() {
-                  config_values.instance_id = uuid::Uuid::new_v4().to_string();
-                  info!(
-                    "Generated new instance_id `{}` and persisting to config.json...",
-                    config_values.instance_id
-                  );
-                  if let Ok(serialized) =
-                    carbon_composition::config::serialize_config(&config_values, true)
-                  {
-                    let _ = fs::write(&config_file_path, serialized.as_bytes()).await;
-                  }
-                }
-                *store.config.lock().await = config_values;
-                debug!("Loaded config!");
-              }
-              Err(e) => {
-                err = Some(Error::FailedToParseConfigFile {
-                  error: SimpleError::from(e),
-                })
-              }
-            },
-            Err(e) => {
-              err = Some(Error::FailedToReadConfigFile {
-                error: SimpleError::from(e),
-              })
+      match load_res {
+        Ok(mut config_values) => {
+          if config_values.instance_id.trim().is_empty() {
+            config_values.instance_id = uuid::Uuid::new_v4().to_string();
+            info!(
+              "Generated new instance_id `{}` and persisting to ./config.d/patch-instance.json...",
+              config_values.instance_id
+            );
+            if let Err(e) = carbon_composition::config::apply_scoped_patch(
+              &std_config_path,
+              &data_dir_path,
+              "instance",
+              &serde_json::json!({ "instance_id": config_values.instance_id }),
+            ) {
+              warn!("Failed to persist patch-instance.json: {e}");
             }
           }
 
-          std::mem::drop(config_file);
+          let auth_state = load_auth_state(&std_config_path, &config_values.primary_api_key);
+          let nodes_state = load_nodes_state(&std_config_path);
+          if config_values.node_role == NodeRole::Dominant {
+            let _ = sync_zenoh_auth_and_acl(
+              &PathBuf::from(data_dir.clone()),
+              None,
+              &auth_state,
+              &config_values.instance_id,
+            )
+            .await;
+          }
+
+          *store.config_file_path.lock().await = Some(std_config_path);
+          *store.auth_state.lock().await = auth_state;
+          *store.nodes_state.lock().await = nodes_state;
+          *store.config.lock().await = config_values;
+          debug!("Loaded layered config!");
         }
         Err(e) => {
-          err = Some(Error::FailedToOpenConfigFile {
+          err = Some(Error::FailedToParseConfigFile {
             error: SimpleError::from(e),
           })
         }
@@ -268,26 +275,15 @@ pub async fn warehouse_main(
 ) {
   info!("Starting Warehouse...");
 
-  let instance_id = store.config.lock().await.instance_id.clone();
+  let (instance_id, primary_api_key) = {
+    let cfg = store.config.lock().await;
+    (cfg.instance_id.clone(), cfg.primary_api_key.clone())
+  };
   let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
 
-  let endpoint = format!("[\"tcp/localhost:{port}\"]");
-  let config_ret = configure_zenoh(vec![
-    ("connect/endpoints", &endpoint),
-    (
-      "timestamping/enabled",
-      r#"{ router: true, peer: true, client: true }"#,
-    ),
-    ("mode", "\"client\""),
-  ]);
-
-  match config_ret {
-    Ok(zenoh_config) => {
-      debug!("Connecting to Zenoh...");
-
-      match zenoh::open(zenoh_config).await {
-        Ok(raw_session) => {
-          let session = Arc::new(raw_session);
+  match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await {
+    Ok(raw_session) => {
+      let session = Arc::new(raw_session);
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
@@ -296,10 +292,23 @@ pub async fn warehouse_main(
             .await
             .unwrap();
 
+          let is_dominant = store.config.lock().await.node_role == NodeRole::Dominant;
+          if is_dominant {
+            let auth_state = store.auth_state.lock().await.clone();
+            let data_dir_path = PathBuf::from(store.config.lock().await.data_dir.to_string());
+            if let Err(e) =
+              sync_zenoh_auth_and_acl(&data_dir_path, Some(&session), &auth_state, &instance_id).await
+            {
+              warn!("Failed to sync Zenoh auth/ACL state on startup: {e}");
+            }
+          }
+
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
           let ipc_evt_id = evt_id.clone();
-          let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session, ipc_evt_id));
+          let ipc_store = (*store).clone();
+          let ipc_handle =
+            tokio::task::spawn(handle_ipc(ipc_token, ipc_session, ipc_evt_id, ipc_store));
 
           let db_path = store.config.lock().await.data_dir.join("/db.sqlite").to_string();
           let storage_token = cancellation_tokens.0.clone();
@@ -321,6 +330,27 @@ pub async fn warehouse_main(
                 .unwrap_or_else(|e| error!("Failed to publish status due to:\n{e}"));
 
               info!("Warehouse Ready!");
+
+              if is_dominant {
+                let (iid, iname, pkey) = {
+                  let cfg = store.config.lock().await;
+                  (
+                    cfg.instance_id.clone(),
+                    cfg.instance_name.clone(),
+                    cfg.primary_api_key.clone(),
+                  )
+                };
+                let eps = auth::detect_local_zenoh_endpoints(port);
+                let uri = auth::build_pairing_uri(&iid, &pkey, &eps, iname.as_deref());
+                match auth::render_pairing_qr_terminal(&uri) {
+                  Ok(qr) => {
+                    info!("Configurator Pairing URI: {uri}\n{qr}");
+                  }
+                  Err(e) => {
+                    warn!("Failed to render pairing QR: {e}");
+                  }
+                }
+              }
             })
             .await;
 
@@ -333,45 +363,8 @@ pub async fn warehouse_main(
               }
 
               info!("Buttoning up storage...");
-              // TODO: Lock db and clean up when done.
-              debug!("Writing Config File...");
-              let config = store.config.lock().await;
-              match fs::OpenOptions::new()
-                .write(true)
-                .truncate(true)
-                .create(true)
-                .open(config.data_dir.join("/config.json"))
-                .await
-              {
-                Ok(mut config_file) => {
-                  debug!("Config file opened!");
-
-                  match config_file
-                    .write_all(
-                      serde_json_lenient::to_string_pretty::<Config>(&config.clone() as &Config)
-                        .unwrap()
-                        .as_bytes(),
-                    )
-                    .await
-                  {
-                    Ok(_) => {
-                      debug!("Wrote config from store state!");
-                    }
-                    Err(e) => {
-                      error!("Failed to write config file: {e}");
-                      // TODO!
-                    }
-                  }
-
-                  std::mem::drop(config_file);
-                }
-                Err(e) => {
-                  error!("Unable to open config file");
-                  // TODO!
-                }
-              }
-
-              std::mem::drop(config);
+              // Layered config mutations are persisted immediately into ./config.d/patch-*.json;
+              // do not overwrite declarative config.json on shutdown.
               std::mem::drop(store);
             }
           }
@@ -379,11 +372,6 @@ pub async fn warehouse_main(
         Err(err) => {
           error!("FATAL: Failed to connect to zenoh due to:\n{err}");
         }
-      }
-    }
-    Err(err) => {
-      error!("FATAL: Failed to write configuration for zenoh connection due to:\n{err}")
-    }
   }
 
   cancellation_tokens.1.cancel();

@@ -21,11 +21,15 @@ use crate::{
     ManifestIssueSeverity,
   },
   models::{
+    ApiKeyRecord,
     AppCommand,
     AppSummary,
+    AuthSubjectType,
     CloverLogRecord,
     ComponentAlertEvent,
     ComponentTargetInput,
+    ConfirmationRequest,
+    ConfirmationResponse,
     DashboardChangeEvent,
     DiscoveredInstance,
     DisplayFrameEvent,
@@ -34,6 +38,7 @@ use crate::{
     GestureUpdateCommand,
     InstanceStatus,
     ModuleSummary,
+    NodeRecord,
     SystemUiAction,
     SystemUiFocusEvent,
     SystemUiInputEvent,
@@ -94,16 +99,40 @@ pub async fn frb_discover_instances(
     .map_err(|e| e.to_string())
 }
 
+/// FRB-serializable repository configuration entry.
+#[derive(Debug, Clone)]
+pub struct FrbRepoEntry {
+  pub id: String,
+  pub name: Option<String>,
+  pub src: String,
+  pub branch: String,
+}
+
 /// Connects the active CarbonSteel session to `instance_id`.
 pub async fn frb_connect(endpoints: Vec<String>, instance_id: String) -> Result<(), String> {
-  let client = CloverClient::connect(endpoints, instance_id)
+  frb_connect_with_auth(endpoints, instance_id, None, None).await
+}
+
+/// Connects the active CarbonSteel session to `instance_id` using optional
+/// Zenoh `auth_usrpwd` credentials (`auth_id`, `api_key`).
+pub async fn frb_connect_with_auth(
+  endpoints: Vec<String>,
+  instance_id: String,
+  auth_id: Option<String>,
+  api_key: Option<String>,
+) -> Result<(), String> {
+  let client = CloverClient::connect_with_auth(endpoints, instance_id, auth_id, api_key)
     .await
     .map_err(|e| e.to_string())?;
-  let mut guard = client_slot().write().await;
-  if let Some(prev) = guard.take() {
-    let _ = prev.close().await;
+  let prev = {
+    let mut guard = client_slot().write().await;
+    guard.replace(client)
+  };
+  if let Some(prev) = prev {
+    tokio::spawn(async move {
+      let _ = prev.close().await;
+    });
   }
-  *guard = Some(client);
   Ok(())
 }
 
@@ -386,4 +415,162 @@ pub async fn frb_subscribe_gesture_status(
     .map_err(|e| e.to_string())?;
   forward_broadcast(rx, sink);
   Ok(())
+}
+
+/// Pairs this Spanner client with the active CloverHub instance using `primary_api_key`.
+pub async fn frb_pair_with_instance(
+  primary_api_key: String,
+  id: Option<String>,
+  scopes: Vec<String>,
+) -> Result<ApiKeyRecord, String> {
+  current_client()
+    .await?
+    .pair_with_instance(
+      &primary_api_key,
+      AuthSubjectType::Configurator,
+      id.as_deref(),
+      scopes,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Lists configured repositories from Warehouse.
+pub async fn frb_list_repos() -> Result<Vec<FrbRepoEntry>, String> {
+  let repos = current_client()
+    .await?
+    .list_repos(None)
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(
+    repos
+      .into_iter()
+      .map(|(id, spec)| FrbRepoEntry {
+        id,
+        name: spec.name,
+        src: spec.src,
+        branch: spec.branch,
+      })
+      .collect(),
+  )
+}
+
+/// Adds or updates a repository in Warehouse (`./config.d/patch-repos.json`).
+pub async fn frb_upsert_repo(
+  id: String,
+  name: Option<String>,
+  src: String,
+  branch: String,
+) -> Result<(), String> {
+  let spec = carbon_composition::config::RepoSpec {
+    name,
+    src,
+    branch,
+  };
+  current_client()
+    .await?
+    .upsert_repo(&id, spec, None)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Removes a repository from Warehouse (triggers dual confirmation).
+pub async fn frb_remove_repo(id: String) -> Result<(), String> {
+  current_client()
+    .await?
+    .remove_repo(&id, None)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Lists registered host nodes from Warehouse.
+pub async fn frb_list_nodes() -> Result<Vec<NodeRecord>, String> {
+  let nodes = current_client()
+    .await?
+    .list_nodes(None)
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(nodes.into_values().collect())
+}
+
+/// Removes a host node from Warehouse (triggers dual confirmation).
+pub async fn frb_remove_node(node_id: String) -> Result<(), String> {
+  current_client()
+    .await?
+    .remove_node(&node_id, None)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Issues a scoped API key via Warehouse.
+pub async fn frb_issue_api_key(
+  subject_type: AuthSubjectType,
+  scopes: Vec<String>,
+  id: Option<String>,
+  node_id: Option<String>,
+  app_id: Option<String>,
+) -> Result<ApiKeyRecord, String> {
+  current_client()
+    .await?
+    .issue_api_key(
+      subject_type,
+      scopes,
+      id.as_deref(),
+      node_id.as_deref(),
+      app_id.as_deref(),
+      None,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Revokes a previously issued API key via Warehouse.
+pub async fn frb_revoke_api_key(id: String) -> Result<bool, String> {
+  current_client()
+    .await?
+    .revoke_api_key(&id, None)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Streams destructive-action confirmation requests from Warehouse into Dart.
+pub async fn frb_subscribe_confirmation_requests(
+  sink: crate::frb_generated::StreamSink<ConfirmationRequest>,
+) -> Result<(), String> {
+  let rx = current_client()
+    .await?
+    .subscribe_confirmation_requests()
+    .await
+    .map_err(|e| e.to_string())?;
+  forward_broadcast(rx, sink);
+  Ok(())
+}
+
+/// Responds to a pending Warehouse confirmation request.
+pub async fn frb_respond_to_confirmation(
+  id: String,
+  approved: bool,
+  responder: Option<String>,
+) -> Result<bool, String> {
+  current_client()
+    .await?
+    .respond_to_confirmation(ConfirmationResponse {
+      id,
+      approved,
+      responder,
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Requests a service restart on `{instance_id}/{service}/restart`.
+pub async fn frb_restart_service(service: String) -> Result<(), String> {
+  current_client()
+    .await?
+    .restart_service(&service)
+    .await
+    .map_err(|e| e.to_string())
 }

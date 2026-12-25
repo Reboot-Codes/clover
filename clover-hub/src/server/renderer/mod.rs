@@ -119,39 +119,50 @@ pub async fn renderer_main(
 ) {
   info!("Starting Renderer...");
 
-  let (instance_id, focus_timeout_secs) = {
+  let (instance_id, focus_timeout_secs, primary_api_key) = {
     let cfg = store.config.lock().await;
-    (cfg.instance_id.clone(), cfg.renderer.focus_timeout_secs)
+    (
+      cfg.instance_id.clone(),
+      cfg.renderer.focus_timeout_secs,
+      cfg.primary_api_key.clone(),
+    )
   };
   let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
   let modman_evt_id = crate::server::service_evt_id(&instance_id, "modman");
 
-  let endpoint = format!("[\"tcp/localhost:{port}\"]");
-  let config_ret = configure_zenoh(vec![
-    ("connect/endpoints", &endpoint),
-    (
-      "timestamping/enabled",
-      r#"{ router: true, peer: true, client: true }"#,
-    ),
-    ("mode", "\"client\""),
-  ]);
-
-  match config_ret {
-    Ok(zenoh_config) => {
-      debug!("Connecting to Zenoh...");
-
-      match zenoh::open(zenoh_config).await {
-        Ok(raw_session) => {
-          let session = Arc::new(raw_session);
+  debug!("Connecting to Zenoh...");
+  match crate::utils::open_zenoh_client(port, Some(("primary", &primary_api_key))).await {
+    Ok(raw_session) => {
+      let session = Arc::new(raw_session);
           debug!("Connected to Zenoh!");
 
           let status_publisher = session
             .declare_publisher(format!("{evt_id}/status"))
-            .cache(CacheConfig::default().max_samples(1))
             .await
             .unwrap();
+          let current_status = Arc::new(tokio::sync::RwLock::new("starting".to_string()));
+          let status_query_state = current_status.clone();
+          let status_query_topic = format!("{evt_id}/status");
+          let status_query_session = session.clone();
+          let status_query_token = cancellation_tokens.0.clone();
+          let _status_query_handle = tokio::task::spawn(async move {
+            if let Ok(queryable) = status_query_session
+              .declare_queryable(&status_query_topic)
+              .await
+            {
+              status_query_token
+                .run_until_cancelled(async move {
+                  while let Ok(query) = queryable.recv_async().await {
+                    let status = status_query_state.read().await.clone();
+                    let _ = query.reply(&status_query_topic, status).await;
+                  }
+                })
+                .await;
+            }
+          });
 
           let (input_tx, input_rx) = std::sync::mpsc::channel();
+          let (polaris_tx, polaris_rx) = std::sync::mpsc::channel();
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
           let ipc_handle = tokio::task::spawn(handle_ipc(
@@ -159,6 +170,7 @@ pub async fn renderer_main(
             ipc_session,
             instance_id.clone(),
             input_tx,
+            polaris_tx,
           ));
 
           let display_registration_queue = Arc::new(StdMutex::new(queue![]));
@@ -169,6 +181,7 @@ pub async fn renderer_main(
             instance_id: instance_id.clone(),
             exit_channel: RecvSync(bevy_cancel_rx),
             input_channel: RecvSync(input_rx),
+            polaris_channel: RecvSync(polaris_rx),
             focus_timeout: std::time::Duration::from_secs(focus_timeout_secs),
             event_loop_proxy: event_loop_proxy.clone(),
             display_registration_queue: display_registration_queue.clone(),
@@ -181,6 +194,7 @@ pub async fn renderer_main(
             std::thread::spawn(move || system_ui_main(custom_bevy_ipc));
 
           // Signal that the renderer engine has initialized and is accepting displays
+          *current_status.write().await = "ready:engine".to_string();
           status_publisher
             .put("ready:engine")
             .await
@@ -192,6 +206,7 @@ pub async fn renderer_main(
           let queue_for_modman = display_registration_queue.clone();
           let renderer_config = store.config.clone();
           let cli_mirror_override = store.mirror_displays;
+          let init_status_state = current_status.clone();
           cancellation_tokens
             .0
             .run_until_cancelled(async move {
@@ -199,8 +214,6 @@ pub async fn renderer_main(
 
               let modman_status_subscriber = init_session
                 .declare_subscriber(format!("{modman_evt_id}/status"))
-                .history(HistoryConfig::default().detect_late_publishers())
-                .recovery(RecoveryConfig::default().heartbeat())
                 .await
                 .unwrap();
 
@@ -216,8 +229,10 @@ pub async fn renderer_main(
                       .payload()
                       .try_to_string()
                       .unwrap_or_else(|e| e.to_string().into());
-                    debug!("ModMan Status: {status}");
-                    break status.to_string();
+                    if status.starts_with("ready") || status == "error" {
+                      debug!("ModMan Status: {status}");
+                      break status.to_string();
+                    }
                   }
                   Ok(Err(e)) => {
                     error!("Subscriber channel error: {e}");
@@ -233,8 +248,10 @@ pub async fn renderer_main(
                               .payload()
                               .try_to_string()
                               .unwrap_or_else(|e| e.to_string().into());
-                            debug!("ModMan Status (from cache query): {status}");
-                            break status.to_string();
+                            if status.starts_with("ready") || status == "error" {
+                              debug!("ModMan Status (from cache query): {status}");
+                              break status.to_string();
+                            }
                           }
                         }
                         debug!("No cached ModMan status yet, retrying...");
@@ -252,6 +269,7 @@ pub async fn renderer_main(
 
               if modman_ready == "error" {
                 error!("Failed to get ModMan ready status!");
+                *init_status_state.write().await = "ready:incomplete".to_string();
                 status_publisher
                   .put("ready:incomplete")
                   .await
@@ -321,6 +339,7 @@ pub async fn renderer_main(
                       error!("Failed to deserialize displays payload: {e}");
                     }
                   }
+                  *init_status_state.write().await = "ready".to_string();
                   status_publisher
                     .put("ready")
                     .await
@@ -328,6 +347,7 @@ pub async fn renderer_main(
                 }
                 Err(payload) => {
                   error!("Got error payload:\n{payload}");
+                  *init_status_state.write().await = "ready:incomplete".to_string();
                   status_publisher
                     .put("ready:incomplete")
                     .await
@@ -381,11 +401,6 @@ pub async fn renderer_main(
         Err(err) => {
           error!("FATAL: Failed to connect to zenoh due to:\n{err}");
         }
-      }
-    }
-    Err(err) => {
-      error!("FATAL: Failed to write configuration for zenoh connection due to:\n{err}")
-    }
   }
 
   cancellation_tokens.1.cancel();

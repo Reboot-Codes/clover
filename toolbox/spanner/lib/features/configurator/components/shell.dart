@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:spanner/components/pairing_qr_scanner.dart';
 import 'package:spanner/components/window_controls.dart';
 import 'package:spanner/services/clover_state.dart';
 
@@ -71,11 +72,51 @@ class ConfiguratorShell extends ConsumerWidget {
     );
   }
 
+  void _showPairDialog(BuildContext context, WidgetRef ref) {
+    showPairingQrDialog(context, ref);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final int selectedIndex = navigationShell.currentIndex;
     final bool isEditingDashboard = ref.watch(dashboardEditModeProvider);
+    final session = ref.watch(cloverSessionProvider);
     const List<NavDestinationConfig> activeDestinations = defaultNavDestinations;
+
+    ref.listen(
+      cloverSessionProvider.select((s) => s.pendingConfirmation),
+      (prev, next) {
+        if (next == null || prev?.id == next.id || !context.mounted) return;
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text("Warehouse Confirmation Required"),
+            content: Text("${next.summary}\n\nAction: ${next.action}\nTarget: ${next.target}"),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  ref
+                      .read(cloverSessionProvider.notifier)
+                      .respondToConfirmation(next.id, false);
+                },
+                child: const Text("Deny"),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  ref
+                      .read(cloverSessionProvider.notifier)
+                      .respondToConfirmation(next.id, true);
+                },
+                child: const Text("Approve"),
+              ),
+            ],
+          ),
+        );
+      },
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -86,6 +127,15 @@ class ConfiguratorShell extends ConsumerWidget {
             leading: BackButton(onPressed: () => context.go("/")),
             title: const Text("Spanner"),
             actions: [
+              IconButton(
+                icon: Icon(
+                  session.apiKey != null ? Icons.verified_user : Icons.key_outlined,
+                ),
+                tooltip: session.apiKey != null
+                    ? "Paired (${session.authId})"
+                    : "Pair with Primary API Key",
+                onPressed: () => _showPairDialog(context, ref),
+              ),
               if (selectedIndex == 0)
                 IconButton(
                   icon: Icon(

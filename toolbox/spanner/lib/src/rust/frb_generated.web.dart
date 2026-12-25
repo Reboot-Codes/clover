@@ -37,6 +37,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_component_alert_event_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<ConfirmationRequest>
+  dco_decode_StreamSink_confirmation_request_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<DashboardChangeEvent>
   dco_decode_StreamSink_dashboard_change_event_Sse(dynamic raw);
 
@@ -56,10 +60,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  ApiKeyRecord dco_decode_api_key_record(dynamic raw);
+
+  @protected
   AppCommand dco_decode_app_command(dynamic raw);
 
   @protected
   AppSummary dco_decode_app_summary(dynamic raw);
+
+  @protected
+  AuthSubjectType dco_decode_auth_subject_type(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -93,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ComponentTargetInput dco_decode_component_target_input(dynamic raw);
 
   @protected
+  ConfirmationRequest dco_decode_confirmation_request(dynamic raw);
+
+  @protected
   DashboardChangeEvent dco_decode_dashboard_change_event(dynamic raw);
 
   @protected
@@ -123,6 +136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FrbPortsSummary dco_decode_frb_ports_summary(dynamic raw);
+
+  @protected
+  FrbRepoEntry dco_decode_frb_repo_entry(dynamic raw);
 
   @protected
   GestureCatalogItem dco_decode_gesture_catalog_item(dynamic raw);
@@ -158,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FrbManifestIssue> dco_decode_list_frb_manifest_issue(dynamic raw);
 
   @protected
+  List<FrbRepoEntry> dco_decode_list_frb_repo_entry(dynamic raw);
+
+  @protected
   List<GestureCatalogItem> dco_decode_list_gesture_catalog_item(dynamic raw);
 
   @protected
@@ -168,6 +187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ModuleSummary> dco_decode_list_module_summary(dynamic raw);
+
+  @protected
+  List<NodeRecord> dco_decode_list_node_record(dynamic raw);
 
   @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
@@ -183,6 +205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModuleSummary dco_decode_module_summary(dynamic raw);
+
+  @protected
+  NodeRecord dco_decode_node_record(dynamic raw);
+
+  @protected
+  NodeRole dco_decode_node_role(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -241,6 +269,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_StreamSink_component_alert_event_Sse(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<ConfirmationRequest>
+  sse_decode_StreamSink_confirmation_request_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<DashboardChangeEvent>
   sse_decode_StreamSink_dashboard_change_event_Sse(
     SseDeserializer deserializer,
@@ -262,10 +294,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  ApiKeyRecord sse_decode_api_key_record(SseDeserializer deserializer);
+
+  @protected
   AppCommand sse_decode_app_command(SseDeserializer deserializer);
 
   @protected
   AppSummary sse_decode_app_summary(SseDeserializer deserializer);
+
+  @protected
+  AuthSubjectType sse_decode_auth_subject_type(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -299,6 +337,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ComponentTargetInput sse_decode_component_target_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ConfirmationRequest sse_decode_confirmation_request(
     SseDeserializer deserializer,
   );
 
@@ -343,6 +386,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FrbPortsSummary sse_decode_frb_ports_summary(SseDeserializer deserializer);
+
+  @protected
+  FrbRepoEntry sse_decode_frb_repo_entry(SseDeserializer deserializer);
 
   @protected
   GestureCatalogItem sse_decode_gesture_catalog_item(
@@ -390,6 +436,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FrbRepoEntry> sse_decode_list_frb_repo_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<GestureCatalogItem> sse_decode_list_gesture_catalog_item(
     SseDeserializer deserializer,
   );
@@ -410,6 +461,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<NodeRecord> sse_decode_list_node_record(SseDeserializer deserializer);
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -427,6 +481,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModuleSummary sse_decode_module_summary(SseDeserializer deserializer);
+
+  @protected
+  NodeRecord sse_decode_node_record(SseDeserializer deserializer);
+
+  @protected
+  NodeRole sse_decode_node_role(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -496,6 +556,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_confirmation_request_Sse(
+    RustStreamSink<ConfirmationRequest> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_dashboard_change_event_Sse(
     RustStreamSink<DashboardChangeEvent> self,
     SseSerializer serializer,
@@ -523,10 +589,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_api_key_record(ApiKeyRecord self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_command(AppCommand self, SseSerializer serializer);
 
   @protected
   void sse_encode_app_summary(AppSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_auth_subject_type(
+    AuthSubjectType self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -570,6 +645,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_component_target_input(
     ComponentTargetInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_confirmation_request(
+    ConfirmationRequest self,
     SseSerializer serializer,
   );
 
@@ -626,6 +707,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     FrbPortsSummary self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_frb_repo_entry(FrbRepoEntry self, SseSerializer serializer);
 
   @protected
   void sse_encode_gesture_catalog_item(
@@ -688,6 +772,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_frb_repo_entry(
+    List<FrbRepoEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_gesture_catalog_item(
     List<GestureCatalogItem> self,
     SseSerializer serializer,
@@ -708,6 +798,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_module_summary(
     List<ModuleSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_node_record(
+    List<NodeRecord> self,
     SseSerializer serializer,
   );
 
@@ -737,6 +833,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_module_summary(ModuleSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_node_record(NodeRecord self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_node_role(NodeRole self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

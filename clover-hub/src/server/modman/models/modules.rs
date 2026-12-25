@@ -25,6 +25,9 @@ pub struct Module {
   /// Static pairing PIN if configured in ModMan settings.
   #[serde(default)]
   pub pin: Option<String>,
+  /// Optional node ID owning this module in a multi-node Clover instance.
+  #[serde(default)]
+  pub node_id: Option<String>,
 }
 
 impl Module {
