@@ -174,7 +174,7 @@ class WizardShell extends ConsumerWidget {
       },
       child: Scaffold(
         key: _scaffoldKey,
-        appBar: AppBar(
+        appBar: SpannerAppBar(
           leading: BackButton(onPressed: () => context.go("/")),
           title: Text("Setup Wizard"),
           actions: [WindowControls()],

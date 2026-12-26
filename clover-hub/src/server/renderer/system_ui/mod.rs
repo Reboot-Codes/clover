@@ -196,17 +196,26 @@ pub fn shutdown_system(
 /// Configured to run in headless mode with Render-to-Texture (RTT), streaming display frames
 /// over Zenoh while maintaining minimal memory usage and zero desktop window overhead.
 pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
+  use plugins::SystemPluginAppExt;
   let mut app = App::new();
+
+  let sf_bridge = sensor_fusion::SensorFusionZenohBridge {
+    instance_id: custom_bevy_ipc.instance_id.clone(),
+    session: custom_bevy_ipc.zenoh_session.clone(),
+    tokio_handle: custom_bevy_ipc.tokio_handle.clone(),
+  };
 
   app
     .init_resource::<SystemUiInputState>()
     .init_resource::<view_manager::FocusState>()
     .init_resource::<view_manager::PluginRegistry>()
     .init_resource::<view_manager::PolarisSurfaces>()
+    .insert_resource(sf_bridge)
     .add_event::<view_manager::PluginInputEvent>()
+    .add_event::<plugins::PluginLifecycleEvent>()
     .add_event::<view_manager::AppInputEvent>()
     .insert_resource(custom_bevy_ipc)
-    .add_plugins(SensorFusion)
+    .add_system_plugin(SensorFusion)
     .add_systems(Startup, view_manager::init_system_ui_fonts)
     .add_systems(
       Update,
@@ -215,6 +224,8 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
         systems::displays::trigger_display_readbacks,
         view_manager::route_system_ui_input,
         view_manager::handle_polaris_app_input,
+        view_manager::handle_sensor_fusion_plugin_input,
+        view_manager::sync_sensor_fusion_polaris_surface,
         view_manager::reconcile_polaris_surfaces,
         view_manager::sync_internal_display_chrome,
         capture_event_loop_proxy,

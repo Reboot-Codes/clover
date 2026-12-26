@@ -1,23 +1,743 @@
 //! # SensorFusion
 //!
-//! Automatically turning sensor data into gesture events!
+//! Automatically turns ModMan sensor telemetry into `FusionState` emotion/expression
+//! weights and ModMan gesture triggers, while rendering default external eye visuals
+//! (`CanvasView`) and an internal `Polaris` status/tuning page.
 //!
-//! SensorFusion is the default primary activity for external and internal displays.
-//! It's also the primary example of a SystemUI plugin. SystemUI plugins are a special
-//! type of App which execute directly in the SystemUI bevy ECS environment due to needing
-//! direct GPU acceleration without any additional overhead.
+//! `SensorFusion` is the default primary activity for external and internal displays
+//! and the reference `SystemPlugin` compiled into `clover-hub`.
 //!
-//! SensorFusion provides the standard CORE Facial Feature implementation which provides
-//! emotion state guesses sourced from various Sensors and Cameras in a Clover setup. These
-//! are then mixed into gestures which then go through the Gesture Command Generation process.
+//! ## Zenoh Endpoints
 //!
+//! ### Subscribers
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/components/by-id/*/alerts`:
+//!   Ingests ModMan sensor alerts (`DigitalContact`, `ThresholdCrossed`, `SpatialTrigger`,
+//!   `AcousticPeak`, or lightweight emulator `Digital`/`Analog` alerts).
+//!
+//! ### Publishers
+//! - `com/reboot-codes/clover/hub/{instance_id}/sensor_fusion/state`:
+//!   Emits serialized [`FusionStateSnapshot`] updates whenever emotion or tuning changes.
+//!
+//! ### Queries
+//! - `com/reboot-codes/clover/hub/{instance_id}/modman/gestures/update`:
+//!   Dispatches `Begin` gesture commands to ModMan when sensor fusion triggers an expression.
+
+use std::sync::{
+  Arc,
+  Mutex,
+};
 
 use bevy::prelude::*;
+use bevy::render::view::RenderLayers;
+use polaris::{
+  BadgeTone,
+  PolarisUiEvent,
+  PolarisUiEventKind,
+  PolarisWidget,
+};
+use serde::{
+  Deserialize,
+  Serialize,
+};
 
+/// Canonical RFQDN identifier for the built-in SensorFusion system plugin.
+pub const SENSOR_FUSION_PLUGIN_ID: &str = "com.reboot-codes.clover.core.sensor-fusion";
+
+/// High-level emotional/expression state derived from fused sensor inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FusionEmotion {
+  #[default]
+  Neutral,
+  Happy,
+  Curious,
+  Alert,
+  Sleepy,
+}
+
+impl FusionEmotion {
+  /// Returns a concise human-readable label for status badges and logs.
+  pub fn label(self) -> &'static str {
+    match self {
+      Self::Neutral => "NEUTRAL",
+      Self::Happy => "HAPPY",
+      Self::Curious => "CURIOUS",
+      Self::Alert => "ALERT",
+      Self::Sleepy => "SLEEPY",
+    }
+  }
+
+  /// Returns the default ModMan gesture name associated with this emotion.
+  pub fn default_gesture(self) -> &'static str {
+    match self {
+      Self::Neutral => "idle_neutral",
+      Self::Happy => "happy_eyes",
+      Self::Curious => "curious_tilt",
+      Self::Alert => "alert_perk",
+      Self::Sleepy => "sleepy_blink",
+    }
+  }
+}
+
+/// Live SensorFusion ECS state shared across telemetry processing, external `CanvasView`
+/// eye rendering, and internal `Polaris` status/tuning UI.
+#[derive(Resource, Debug, Clone, Serialize, Deserialize)]
+pub struct FusionState {
+  pub emotion: FusionEmotion,
+  pub arousal: f32,
+  pub valence: f32,
+  pub sensitivity: f32,
+  pub auto_gestures_enabled: bool,
+  pub last_sensor_id: Option<String>,
+  pub last_gesture_triggered: Option<String>,
+  pub event_count: u64,
+  pub blink_timer_secs: f32,
+  pub blinking: bool,
+}
+
+impl Default for FusionState {
+  fn default() -> Self {
+    Self {
+      emotion: FusionEmotion::Neutral,
+      arousal: 0.25,
+      valence: 0.5,
+      sensitivity: 1.0,
+      auto_gestures_enabled: true,
+      last_sensor_id: None,
+      last_gesture_triggered: None,
+      event_count: 0,
+      blink_timer_secs: 0.0,
+      blinking: false,
+    }
+  }
+}
+
+/// Serializable snapshot published over `.../sensor_fusion/state`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FusionStateSnapshot {
+  pub emotion: FusionEmotion,
+  pub arousal: f32,
+  pub valence: f32,
+  pub sensitivity: f32,
+  pub auto_gestures_enabled: bool,
+  pub last_sensor_id: Option<String>,
+  pub last_gesture_triggered: Option<String>,
+  pub event_count: u64,
+}
+
+impl From<&FusionState> for FusionStateSnapshot {
+  fn from(s: &FusionState) -> Self {
+    Self {
+      emotion: s.emotion,
+      arousal: s.arousal,
+      valence: s.valence,
+      sensitivity: s.sensitivity,
+      auto_gestures_enabled: s.auto_gestures_enabled,
+      last_sensor_id: s.last_sensor_id.clone(),
+      last_gesture_triggered: s.last_gesture_triggered.clone(),
+      event_count: s.event_count,
+    }
+  }
+}
+
+/// Normalized sensor sample parsed from a ModMan component alert payload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SensorTelemetrySample {
+  pub component_id: String,
+  pub kind: String,
+  pub digital: Option<bool>,
+  pub numeric: Option<f64>,
+}
+
+/// Gesture playback command generated by SensorFusion for ModMan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FusionGestureTrigger {
+  pub gesture_name: String,
+  pub speed: f32,
+  pub intensity: f32,
+  pub background: bool,
+}
+
+impl FusionGestureTrigger {
+  /// Serializes this trigger into the JSON payload expected by `.../modman/gestures/update`.
+  pub fn to_modman_json(&self) -> serde_json::Value {
+    serde_json::json!({
+      "name": self.gesture_name,
+      "command": {
+        "Begin": {
+          "speed": self.speed,
+          "intensity": self.intensity,
+          "background": self.background,
+        }
+      },
+      "auto_switch": null,
+      "is_from_system": false
+    })
+  }
+}
+
+/// Optional Zenoh bridge configuration inserted by `clover-hub` when running inside SystemUI.
+#[derive(Resource, Clone)]
+pub struct SensorFusionZenohBridge {
+  pub instance_id: String,
+  pub session: Arc<zenoh::Session>,
+  pub tokio_handle: tokio::runtime::Handle,
+}
+
+/// Marker component placed on `internal: false` display cameras so SensorFusion renders
+/// its procedural `CanvasView` eye/expression output onto external displays.
+#[derive(Component, Debug, Clone)]
+pub struct SensorFusionExternalCamera {
+  pub display_id: String,
+  pub layer: usize,
+  pub width: u16,
+  pub height: u16,
+}
+
+#[derive(Component)]
+struct SensorFusionCanvasInitialized;
+
+#[derive(Component)]
+struct SensorFusionEyePupil {
+  base_offset_x: f32,
+  max_travel: f32,
+}
+
+#[derive(Component)]
+struct SensorFusionEyeSclera;
+
+#[derive(Resource)]
+struct TelemetryChannel {
+  rx: Mutex<tokio::sync::mpsc::Receiver<SensorTelemetrySample>>,
+  tx: tokio::sync::mpsc::Sender<SensorTelemetrySample>,
+  started: bool,
+}
+
+impl Default for TelemetryChannel {
+  fn default() -> Self {
+    let (tx, rx) = tokio::sync::mpsc::channel(128);
+    Self {
+      rx: Mutex::new(rx),
+      tx,
+      started: false,
+    }
+  }
+}
+
+/// Extracts `{component_id}` from `.../modman/components/by-id/{component_id}/alerts`.
+pub fn component_id_from_alert_key(key_expr: &str) -> Option<&str> {
+  let parts: Vec<&str> = key_expr.split('/').collect();
+  let len = parts.len();
+  if len >= 3 && parts[len - 1] == "alerts" && parts[len - 3] == "by-id" {
+    Some(parts[len - 2])
+  } else {
+    None
+  }
+}
+
+/// Parses either a `carbon_fiber` `AlertMessage` JSON or a lightweight emulator alert JSON
+/// into a normalized [`SensorTelemetrySample`].
+pub fn parse_modman_alert(
+  component_id: &str,
+  val: &serde_json::Value,
+) -> Option<SensorTelemetrySample> {
+  if let Some(payload) = val.get("payload") {
+    if let Some(dc) = payload.get("DigitalContact") {
+      let active = dc.get("active").and_then(|v| v.as_bool())?;
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "DigitalContact".to_string(),
+        digital: Some(active),
+        numeric: Some(if active { 1.0 } else { 0.0 }),
+      });
+    }
+    if let Some(tc) = payload.get("ThresholdCrossed") {
+      let reading = tc.get("reading_raw").and_then(|v| v.as_f64())?;
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "ThresholdCrossed".to_string(),
+        digital: None,
+        numeric: Some(reading),
+      });
+    }
+    if let Some(st) = payload.get("SpatialTrigger") {
+      let mag = st.get("magnitude").and_then(|v| v.as_f64())?;
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "SpatialTrigger".to_string(),
+        digital: None,
+        numeric: Some(mag),
+      });
+    }
+    if let Some(ap) = payload.get("AcousticPeak") {
+      let db = ap.get("peak_level_db").and_then(|v| v.as_f64())?;
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "AcousticPeak".to_string(),
+        digital: None,
+        numeric: Some(db),
+      });
+    }
+  }
+
+  if let Some(alert) = val.get("alert") {
+    if let Some(b) = alert.get("Digital").and_then(|v| v.as_bool()) {
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "Digital".to_string(),
+        digital: Some(b),
+        numeric: Some(if b { 1.0 } else { 0.0 }),
+      });
+    }
+    if let Some(n) = alert.get("Analog").and_then(|v| v.as_f64()) {
+      return Some(SensorTelemetrySample {
+        component_id: component_id.to_string(),
+        kind: "Analog".to_string(),
+        digital: None,
+        numeric: Some(n),
+      });
+    }
+  }
+
+  None
+}
+
+/// Evaluates one [`SensorTelemetrySample`] against [`FusionState`], updating emotion weights
+/// and returning a [`FusionGestureTrigger`] when an expression transition occurs.
+pub fn evaluate_fusion_step(
+  state: &mut FusionState,
+  sample: &SensorTelemetrySample,
+) -> Option<FusionGestureTrigger> {
+  state.event_count = state.event_count.saturating_add(1);
+  state.last_sensor_id = Some(sample.component_id.clone());
+
+  let prev_emotion = state.emotion;
+  let id_lower = sample.component_id.to_ascii_lowercase();
+  let sens = state.sensitivity.clamp(0.1, 2.0) as f64;
+
+  let next_emotion = match sample.kind.as_str() {
+    "DigitalContact" | "Digital" => {
+      if sample.digital == Some(true) {
+        if id_lower.contains("pat") || id_lower.contains("touch") || id_lower.contains("head") {
+          state.valence = (state.valence + 0.25).min(1.0);
+          state.arousal = (state.arousal + 0.15).min(1.0);
+          FusionEmotion::Happy
+        } else {
+          state.arousal = (state.arousal + 0.2).min(1.0);
+          FusionEmotion::Curious
+        }
+      } else {
+        FusionEmotion::Neutral
+      }
+    }
+    "AcousticPeak" => {
+      let db = sample.numeric.unwrap_or(0.0) * sens;
+      if db >= 75.0 {
+        state.arousal = 0.9;
+        FusionEmotion::Alert
+      } else if db >= 50.0 {
+        state.arousal = 0.6;
+        FusionEmotion::Curious
+      } else {
+        FusionEmotion::Neutral
+      }
+    }
+    "SpatialTrigger" => {
+      let mag = sample.numeric.unwrap_or(0.0) * sens;
+      if mag >= 1.5 {
+        state.arousal = 0.8;
+        FusionEmotion::Alert
+      } else if mag >= 0.4 {
+        state.arousal = 0.55;
+        FusionEmotion::Curious
+      } else {
+        FusionEmotion::Neutral
+      }
+    }
+    "ThresholdCrossed" | "Analog" => {
+      let val = sample.numeric.unwrap_or(0.0) * sens;
+      if val >= 0.75 {
+        state.valence = 0.85;
+        FusionEmotion::Happy
+      } else if val >= 0.35 {
+        FusionEmotion::Curious
+      } else {
+        FusionEmotion::Neutral
+      }
+    }
+    _ => prev_emotion,
+  };
+
+  state.emotion = next_emotion;
+  if !state.auto_gestures_enabled || next_emotion == prev_emotion {
+    return None;
+  }
+
+  let gesture_name = next_emotion.default_gesture().to_string();
+  state.last_gesture_triggered = Some(gesture_name.clone());
+  Some(FusionGestureTrigger {
+    gesture_name,
+    speed: 1.0,
+    intensity: state.arousal.clamp(0.3, 1.0),
+    background: false,
+  })
+}
+
+/// Builds the declarative `Polaris` status & tuning UI tree for internal displays.
+pub fn build_sensor_fusion_polaris_tree(state: &FusionState) -> PolarisWidget {
+  let tone = match state.emotion {
+    FusionEmotion::Happy => BadgeTone::Success,
+    FusionEmotion::Alert => BadgeTone::Danger,
+    _ => BadgeTone::Neutral,
+  };
+  let sensor_label = state
+    .last_sensor_id
+    .as_deref()
+    .unwrap_or("none");
+  let gesture_label = state
+    .last_gesture_triggered
+    .as_deref()
+    .unwrap_or("none");
+
+  PolarisWidget::Column {
+    id: "sf_root".to_string(),
+    gap: 4.0,
+    padding: 6.0,
+    children: vec![
+      PolarisWidget::Row {
+        id: "sf_header".to_string(),
+        gap: 6.0,
+        padding: 0.0,
+        children: vec![
+          PolarisWidget::Text {
+            id: "sf_title".to_string(),
+            text: "SensorFusion".to_string(),
+            size: None,
+            color: None,
+          },
+          PolarisWidget::StatusBadge {
+            id: "sf_emotion_badge".to_string(),
+            label: state.emotion.label().to_string(),
+            tone,
+          },
+        ],
+      },
+      PolarisWidget::Text {
+        id: "sf_telemetry".to_string(),
+        text: format!("Events: {} | Last: {sensor_label}", state.event_count),
+        size: None,
+        color: None,
+      },
+      PolarisWidget::Text {
+        id: "sf_gesture".to_string(),
+        text: format!("Gesture: {gesture_label}"),
+        size: None,
+        color: None,
+      },
+      PolarisWidget::Toggle {
+        id: "sf_auto_gestures".to_string(),
+        label: "Auto Gestures".to_string(),
+        value: state.auto_gestures_enabled,
+      },
+      PolarisWidget::Slider {
+        id: "sf_sensitivity".to_string(),
+        label: "Sensitivity".to_string(),
+        value: state.sensitivity,
+        min: 0.1,
+        max: 2.0,
+        step: 0.1,
+      },
+      PolarisWidget::Row {
+        id: "sf_actions".to_string(),
+        gap: 6.0,
+        padding: 0.0,
+        children: vec![
+          PolarisWidget::Button {
+            id: "sf_test_happy".to_string(),
+            label: "Happy".to_string(),
+            enabled: true,
+          },
+          PolarisWidget::Button {
+            id: "sf_test_neutral".to_string(),
+            label: "Neutral".to_string(),
+            enabled: true,
+          },
+        ],
+      },
+    ],
+  }
+}
+
+/// Applies an interactive `PolarisUiEvent` from the internal display to [`FusionState`].
+pub fn apply_polaris_action(
+  state: &mut FusionState,
+  event: &PolarisUiEvent,
+) -> Option<FusionGestureTrigger> {
+  match (&event.node_id[..], &event.kind) {
+    ("sf_auto_gestures", PolarisUiEventKind::Toggle(v)) => {
+      state.auto_gestures_enabled = *v;
+      None
+    }
+    ("sf_sensitivity", PolarisUiEventKind::Value(v)) => {
+      state.sensitivity = v.clamp(0.1, 2.0);
+      None
+    }
+    ("sf_test_happy", PolarisUiEventKind::Click) => {
+      state.emotion = FusionEmotion::Happy;
+      state.valence = 1.0;
+      state.arousal = 0.7;
+      let g = FusionEmotion::Happy.default_gesture().to_string();
+      state.last_gesture_triggered = Some(g.clone());
+      Some(FusionGestureTrigger {
+        gesture_name: g,
+        speed: 1.0,
+        intensity: 0.85,
+        background: false,
+      })
+    }
+    ("sf_test_neutral", PolarisUiEventKind::Click) => {
+      state.emotion = FusionEmotion::Neutral;
+      state.valence = 0.5;
+      state.arousal = 0.25;
+      let g = FusionEmotion::Neutral.default_gesture().to_string();
+      state.last_gesture_triggered = Some(g.clone());
+      Some(FusionGestureTrigger {
+        gesture_name: g,
+        speed: 1.0,
+        intensity: 0.5,
+        background: false,
+      })
+    }
+    _ => None,
+  }
+}
+
+/// Dispatches a [`FusionGestureTrigger`] and [`FusionStateSnapshot`] over Zenoh.
+pub fn dispatch_fusion_outputs(
+  bridge: &SensorFusionZenohBridge,
+  state: &FusionState,
+  trigger: Option<FusionGestureTrigger>,
+) {
+  let session = bridge.session.clone();
+  let instance_id = bridge.instance_id.clone();
+  let snapshot = FusionStateSnapshot::from(state);
+  bridge.tokio_handle.spawn(async move {
+    let state_topic = format!("com/reboot-codes/clover/hub/{instance_id}/sensor_fusion/state");
+    if let Ok(payload) = serde_json::to_string(&snapshot) {
+      let _ = session.put(&state_topic, payload).await;
+    }
+    if let Some(trig) = trigger {
+      let update_topic =
+        format!("com/reboot-codes/clover/hub/{instance_id}/modman/gestures/update");
+      let body = trig.to_modman_json().to_string();
+      let _ = session.get(&update_topic).payload(body).await;
+    }
+  });
+}
+
+fn start_telemetry_subscriber(
+  bridge: Option<Res<SensorFusionZenohBridge>>,
+  mut channel: ResMut<TelemetryChannel>,
+) {
+  if channel.started {
+    return;
+  }
+  let Some(bridge) = bridge else {
+    return;
+  };
+  channel.started = true;
+  let tx = channel.tx.clone();
+  let session = bridge.session.clone();
+  let alerts_topic = format!(
+    "com/reboot-codes/clover/hub/{}/modman/components/by-id/*/alerts",
+    bridge.instance_id
+  );
+  bridge.tokio_handle.spawn(async move {
+    let Ok(sub) = session.declare_subscriber(&alerts_topic).await else {
+      return;
+    };
+    while let Ok(sample) = sub.recv_async().await {
+      let key_str = sample.key_expr().as_str();
+      let Some(comp_id) = component_id_from_alert_key(key_str) else {
+        continue;
+      };
+      if let Ok(text) = sample.payload().try_to_string() {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+          if let Some(parsed) = parse_modman_alert(comp_id, &json) {
+            if tx.send(parsed).await.is_err() {
+              break;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+fn process_sensor_fusion_telemetry(
+  channel: Res<TelemetryChannel>,
+  mut state: ResMut<FusionState>,
+  bridge: Option<Res<SensorFusionZenohBridge>>,
+) {
+  let Ok(mut rx) = channel.rx.try_lock() else {
+    return;
+  };
+  let mut pending_trigger: Option<FusionGestureTrigger> = None;
+  let mut changed = false;
+  while let Ok(sample) = rx.try_recv() {
+    changed = true;
+    if let Some(trig) = evaluate_fusion_step(&mut state, &sample) {
+      pending_trigger = Some(trig);
+    }
+  }
+  if changed {
+    if let Some(ref b) = bridge {
+      dispatch_fusion_outputs(b, &state, pending_trigger);
+    }
+  }
+}
+
+fn setup_external_eye_canvas(
+  mut commands: Commands,
+  cameras: Query<(Entity, &SensorFusionExternalCamera), Without<SensorFusionCanvasInitialized>>,
+) {
+  for (cam_entity, ext) in &cameras {
+    commands
+      .entity(cam_entity)
+      .insert(SensorFusionCanvasInitialized);
+
+    let layer = RenderLayers::layer(ext.layer);
+    // Camera3d sits at z=10.0 with default 45 deg FOV (~8.28 world units visible height).
+    let eye_w = 3.2_f32;
+    let eye_h = 4.2_f32;
+    let pupil_sz = 1.4_f32;
+    let max_travel = 0.8_f32;
+
+    commands.spawn((
+      Sprite {
+        color: Color::srgb(0.49, 0.81, 0.62),
+        custom_size: Some(Vec2::new(eye_w, eye_h)),
+        ..default()
+      },
+      Transform::from_xyz(0.0, 0.0, 1.0),
+      layer.clone(),
+      SensorFusionEyeSclera,
+    ));
+
+    commands.spawn((
+      Sprite {
+        color: Color::srgb(0.04, 0.07, 0.1),
+        custom_size: Some(Vec2::new(pupil_sz, pupil_sz)),
+        ..default()
+      },
+      Transform::from_xyz(0.0, 0.0, 2.0),
+      layer,
+      SensorFusionEyePupil {
+        base_offset_x: 0.0,
+        max_travel,
+      },
+    ));
+  }
+}
+
+fn animate_external_eye_canvas(
+  time: Res<Time>,
+  mut state: ResMut<FusionState>,
+  mut scleras: Query<(&mut Sprite, &mut Transform), (With<SensorFusionEyeSclera>, Without<SensorFusionEyePupil>)>,
+  mut pupils: Query<(&SensorFusionEyePupil, &mut Transform), Without<SensorFusionEyeSclera>>,
+) {
+  let dt = time.delta_secs();
+  state.blink_timer_secs += dt;
+  let cycle = state.blink_timer_secs % 4.0;
+  state.blinking = cycle > 3.85;
+
+  let eye_color = match state.emotion {
+    FusionEmotion::Neutral => Color::srgb(0.49, 0.81, 0.62),
+    FusionEmotion::Happy => Color::srgb(0.55, 0.94, 0.68),
+    FusionEmotion::Curious => Color::srgb(0.45, 0.78, 0.95),
+    FusionEmotion::Alert => Color::srgb(0.96, 0.42, 0.36),
+    FusionEmotion::Sleepy => Color::srgb(0.36, 0.56, 0.66),
+  };
+
+  let y_scale = if state.blinking {
+    0.12
+  } else if state.emotion == FusionEmotion::Sleepy {
+    0.55
+  } else {
+    1.0
+  };
+
+  for (mut sprite, mut tf) in &mut scleras {
+    sprite.color = eye_color;
+    tf.scale.y = y_scale;
+  }
+
+  let gaze_x = (time.elapsed_secs() * (0.6 + state.arousal)).sin();
+  for (pupil, mut tf) in &mut pupils {
+    tf.translation.x = pupil.base_offset_x + gaze_x * pupil.max_travel;
+    tf.scale.y = y_scale;
+  }
+}
+
+/// Bevy plugin implementing Clover's SensorFusion core system plugin.
 pub struct SensorFusion;
 
 impl Plugin for SensorFusion {
   fn build(&self, app: &mut App) {
-    // TODO.
+    app
+      .init_resource::<FusionState>()
+      .init_resource::<TelemetryChannel>()
+      .add_systems(
+        Update,
+        (
+          start_telemetry_subscriber,
+          process_sensor_fusion_telemetry,
+          setup_external_eye_canvas,
+          animate_external_eye_canvas,
+        ),
+      );
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use polaris::PolarisNode;
+
+  #[test]
+  fn test_parse_and_evaluate_sensor_fusion_gesture_trigger() {
+    let alert = serde_json::json!({
+      "payload": {
+        "DigitalContact": {
+          "active": true
+        }
+      }
+    });
+    let sample = parse_modman_alert("head_pat_sensor", &alert).expect("should parse DigitalContact");
+    assert_eq!(sample.digital, Some(true));
+
+    let mut state = FusionState::default();
+    let trigger = evaluate_fusion_step(&mut state, &sample).expect("should trigger Happy gesture");
+    assert_eq!(state.emotion, FusionEmotion::Happy);
+    assert_eq!(trigger.gesture_name, "happy_eyes");
+    assert_eq!(state.event_count, 1);
+
+    let json = trigger.to_modman_json();
+    assert_eq!(json["name"], "happy_eyes");
+    assert!(json["command"]["Begin"].is_object());
+  }
+
+  #[test]
+  fn test_polaris_tuning_and_tree() {
+    let mut state = FusionState::default();
+    let tree = build_sensor_fusion_polaris_tree(&state);
+    assert_eq!(tree.id(), "sf_root");
+
+    let evt = PolarisUiEvent {
+      app_id: SENSOR_FUSION_PLUGIN_ID.to_string(),
+      node_id: "sf_auto_gestures".to_string(),
+      kind: PolarisUiEventKind::Toggle(false),
+    };
+    assert!(apply_polaris_action(&mut state, &evt).is_none());
+    assert!(!state.auto_gestures_enabled);
   }
 }

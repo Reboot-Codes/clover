@@ -87,7 +87,7 @@ class LandingPage extends ConsumerWidget {
     final savedInstancesAsync = ref.watch(savedInstancesProvider);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: SpannerAppBar(
         title: const Text("Spanner"),
         actions: [
           Container(

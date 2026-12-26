@@ -5,4 +5,8 @@ edition = "2024"
 
 [dependencies]
 bevy = { workspace = true }
+polaris = { workspace = true }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = "1.0"
+tokio = { workspace = true }
 zenoh = { workspace = true }

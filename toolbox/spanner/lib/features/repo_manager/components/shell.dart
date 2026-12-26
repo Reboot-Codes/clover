@@ -73,7 +73,7 @@ class RepoManagerShell extends StatelessWidget {
         final bool isSmall = constraints.maxWidth < 600;
 
         return Scaffold(
-          appBar: AppBar(
+          appBar: SpannerAppBar(
             leading: BackButton(onPressed: () => context.go("/")),
             title: Text("Spanner | Repo"),
             actions: [WindowControls()],

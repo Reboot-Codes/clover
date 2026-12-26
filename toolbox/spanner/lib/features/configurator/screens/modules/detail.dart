@@ -301,12 +301,14 @@ class _ModuleDetailScreenState extends ConsumerState<ModuleDetailScreen> {
         children: [
           Row(
             children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-                tooltip: 'Back',
-              ),
-              const SizedBox(width: 8),
+              if (MediaQuery.sizeOf(context).width < 840 && context.canPop()) ...[
+                IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => context.pop(),
+                  tooltip: 'Back',
+                ),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

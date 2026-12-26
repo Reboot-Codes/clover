@@ -1,10 +1,54 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spanner/services/clover_state.dart';
 
+/// Responsive Shell for the Repositories list and detail view.
+///
+/// On wide viewports (`>= 840px`), renders the list on the left and [child] on
+/// the right. On narrow viewports, shows the list when no repo is selected or
+/// empties the list to show [child] (preserving Back navigation).
+class ReposMasterDetailShell extends StatelessWidget {
+  final String? selectedRepoId;
+  final Widget child;
+
+  const ReposMasterDetailShell({
+    super.key,
+    required this.selectedRepoId,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 840) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: 360,
+                child: RepoList(selectedRepoId: selectedRepoId),
+              ),
+              const VerticalDivider(width: 1, indent: 16, endIndent: 16),
+              Expanded(child: child),
+            ],
+          );
+        }
+        if (selectedRepoId != null) {
+          return child;
+        }
+        return const RepoList();
+      },
+    );
+  }
+}
+
 /// Displays and manages Warehouse repositories via `.../warehouse/config/repos`.
 class RepoList extends ConsumerStatefulWidget {
-  const RepoList({super.key});
+  final String? selectedRepoId;
+
+  const RepoList({super.key, this.selectedRepoId});
 
   @override
   ConsumerState<RepoList> createState() => _RepoListState();
@@ -99,65 +143,93 @@ class _RepoListState extends ConsumerState<RepoList> {
     final session = ref.watch(cloverSessionProvider);
     final repos = session.repos;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Stack(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'Repositories (${repos.length})',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              const Spacer(),
-              IconButton(
-                onPressed: () =>
-                    ref.read(cloverSessionProvider.notifier).refreshRepos(),
-                icon: const Icon(Icons.refresh),
+              const SizedBox(height: 12),
+              if (repos.isEmpty)
+                const Expanded(
+                  child: Center(
+                    child: Text(
+                      'No repositories returned (or pair with API key).',
+                    ),
+                  ),
+                )
+              else
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 80),
+                    itemCount: repos.length,
+                    itemBuilder: (context, idx) {
+                      final repo = repos[idx];
+                      final isSelected = widget.selectedRepoId == repo.id;
+                      return Card(
+                        color: isSelected
+                            ? Theme.of(context).colorScheme.secondaryContainer
+                            : null,
+                        child: ListTile(
+                          selected: isSelected,
+                          leading: const Icon(Icons.cloud_outlined),
+                          title: Text(repo.name ?? repo.id),
+                          subtitle: Text(
+                            '${repo.id}\n${repo.src} (${repo.branch})',
+                          ),
+                          isThreeLine: true,
+                          onTap: session.instanceId == null
+                              ? null
+                              : () => context.push(
+                                  '/configurator/${session.instanceId}/repos/${Uri.encodeComponent(repo.id)}',
+                                ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: 'Remove Repository',
+                            onPressed: () => ref
+                                .read(cloverSessionProvider.notifier)
+                                .removeRepo(repo.id),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloatingActionButton(
+                heroTag: 'repos_refresh_fab',
+                shape: const CircleBorder(),
                 tooltip: 'Refresh Repositories',
+                onPressed: session.connected
+                    ? () =>
+                        ref.read(cloverSessionProvider.notifier).refreshRepos()
+                    : null,
+                child: const Icon(Icons.refresh),
               ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
+              const SizedBox(width: 10),
+              FloatingActionButton.extended(
+                heroTag: 'repos_add_fab',
                 onPressed: _showAddRepoDialog,
                 icon: const Icon(Icons.add),
                 label: const Text('Add Repo'),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          if (repos.isEmpty)
-            const Expanded(
-              child: Center(
-                child: Text('No repositories returned (or pair with API key).'),
-              ),
-            )
-          else
-            Expanded(
-              child: ListView.builder(
-                itemCount: repos.length,
-                itemBuilder: (context, idx) {
-                  final repo = repos[idx];
-                  return Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.cloud_outlined),
-                      title: Text(repo.name ?? repo.id),
-                      subtitle: Text('${repo.id}\n${repo.src} (${repo.branch})'),
-                      isThreeLine: true,
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Remove Repository',
-                        onPressed: () => ref
-                            .read(cloverSessionProvider.notifier)
-                            .removeRepo(repo.id),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

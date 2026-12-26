@@ -2,19 +2,47 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sliver_dashboard/sliver_dashboard.dart';
 import 'package:spanner/services/clover_state.dart';
 import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
+class _DisplayStreamState {
+  StreamSubscription<DisplayFrameEvent>? sub;
+  DisplayFrameEvent? latestFrame;
+  ui.Image? rawRgbImage;
+  final List<DateTime> timestamps = <DateTime>[];
+  double fps = 0.0;
+
+  void recordFps() {
+    final now = DateTime.now();
+    timestamps.add(now);
+    final cutoff = now.subtract(const Duration(seconds: 2));
+    timestamps.removeWhere((t) => t.isBefore(cutoff));
+    if (timestamps.length >= 2) {
+      final elapsedMs = now.difference(timestamps.first).inMilliseconds;
+      fps = elapsedMs > 0
+          ? ((timestamps.length - 1) * 1000.0) / elapsedMs
+          : 0.0;
+    } else {
+      fps = 0.0;
+    }
+  }
+
+  void dispose() {
+    sub?.cancel();
+    rawRgbImage?.dispose();
+  }
+}
+
 /// Remote control & live display monitor for Clover SystemUI.
 ///
-/// Renders live display frames (`RawRgb` or `Jpeg`) streamed from
-/// `.../modman/components/by-id/{display_id}/display/frame` with a rolling FPS
-/// badge, a Zenoh-discovered display selector underneath, and a fullscreen mode
-/// with transparent overlayed controls. Pressing any navigation/action button
-/// automatically grants SystemUI focus while keeping a Focus/Unfocus toggle.
+/// Defaults to the first internal display, supports multi-display selection in
+/// a `SliverDashboard`, places display(s) on the left and controls on the right
+/// on wide viewports, and provides keyboard shortcuts (`WASD`/Arrows, `E`/`Enter`,
+/// `Q`/`\`, `;`/`Backspace`, `H`/`Esc`).
 class SystemUiRemoteScreen extends ConsumerStatefulWidget {
   const SystemUiRemoteScreen({super.key});
 
@@ -24,60 +52,95 @@ class SystemUiRemoteScreen extends ConsumerStatefulWidget {
 }
 
 class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
-  StreamSubscription<DisplayFrameEvent>? _frameSub;
-  DisplayFrameEvent? _latestFrame;
-  ui.Image? _rawRgbImage;
-  String? _subscribedDisplayId;
-  final List<DateTime> _frameTimestamps = <DateTime>[];
-  double _fps = 0.0;
+  final Map<String, _DisplayStreamState> _streams = {};
+  final List<String> _selectedDisplayIds = [];
+  final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
+  final FocusNode _keyboardFocusNode = FocusNode(debugLabel: 'SystemUiRemote');
+  late DashboardController _dashboardController;
+
+  @override
+  void initState() {
+    super.initState();
+    _dashboardController = DashboardController(
+      initialSlotCount: 8,
+      initialLayout: const [],
+    );
+  }
 
   @override
   void dispose() {
-    _frameSub?.cancel();
-    _rawRgbImage?.dispose();
+    for (final s in _streams.values) {
+      s.dispose();
+    }
+    _streams.clear();
+    _frameTick.dispose();
+    _keyboardFocusNode.dispose();
+    _dashboardController.dispose();
     super.dispose();
   }
 
-  void _recordFrameFps() {
-    final now = DateTime.now();
-    _frameTimestamps.add(now);
-    final cutoff = now.subtract(const Duration(seconds: 2));
-    _frameTimestamps.removeWhere((t) => t.isBefore(cutoff));
-    if (_frameTimestamps.length >= 2) {
-      final elapsedMs = now.difference(_frameTimestamps.first).inMilliseconds;
-      _fps = elapsedMs > 0
-          ? ((_frameTimestamps.length - 1) * 1000.0) / elapsedMs
-          : 0.0;
-    } else {
-      _fps = 0.0;
+  void _syncSubscriptions(List<String> targetIds) {
+    final targetSet = targetIds.toSet();
+    final removed =
+        _streams.keys.where((id) => !targetSet.contains(id)).toList();
+    for (final id in removed) {
+      _streams.remove(id)?.dispose();
+    }
+
+    for (final id in targetIds) {
+      if (_streams.containsKey(id)) continue;
+      final state = _DisplayStreamState();
+      state.sub = frbSubscribeDisplayFrame(displayId: id).listen((evt) {
+        if (!mounted) return;
+        state.recordFps();
+        if (evt.encoding == FrameEncoding.rawRgb) {
+          _decodeRawRgb(state, evt);
+        } else {
+          state.latestFrame = evt;
+          state.rawRgbImage?.dispose();
+          state.rawRgbImage = null;
+          _frameTick.value++;
+          setState(() {});
+        }
+      });
+      _streams[id] = state;
+    }
+
+    if (targetIds.length > 1) {
+      final cols = _dashboardController.slotCount.value;
+      final itemWidth = cols >= 8 ? 4 : cols;
+      final layout = <LayoutItem>[];
+      for (int i = 0; i < targetIds.length; i++) {
+        final col = (i * itemWidth) % cols;
+        final row = ((i * itemWidth) ~/ cols) * 3;
+        layout.add(
+          LayoutItem(
+            id: targetIds[i],
+            x: col,
+            y: row,
+            w: itemWidth,
+            h: 3,
+          ),
+        );
+      }
+      _dashboardController.dispose();
+      _dashboardController = DashboardController(
+        initialSlotCount: 8,
+        initialLayout: layout,
+      );
     }
   }
 
-  void _subscribeToDisplay(String displayId) {
-    if (_subscribedDisplayId == displayId) return;
-    _frameSub?.cancel();
-    _rawRgbImage?.dispose();
-    _rawRgbImage = null;
-    _latestFrame = null;
-    _frameTimestamps.clear();
-    _fps = 0.0;
-    _subscribedDisplayId = displayId;
-    _frameSub = frbSubscribeDisplayFrame(displayId: displayId).listen((evt) {
-      if (!mounted) return;
-      _recordFrameFps();
-      if (evt.encoding == FrameEncoding.rawRgb) {
-        _decodeRawRgb(evt);
-      } else {
-        setState(() {
-          _latestFrame = evt;
-          _rawRgbImage?.dispose();
-          _rawRgbImage = null;
-        });
-      }
+  void _setSelectedDisplays(List<String> ids) {
+    setState(() {
+      _selectedDisplayIds
+        ..clear()
+        ..addAll(ids);
+      _syncSubscriptions(_selectedDisplayIds);
     });
   }
 
-  void _decodeRawRgb(DisplayFrameEvent evt) {
+  void _decodeRawRgb(_DisplayStreamState state, DisplayFrameEvent evt) {
     final int pixelCount = evt.width * evt.height;
     if (pixelCount <= 0 || evt.data.length < pixelCount * 3) {
       return;
@@ -99,11 +162,11 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
           img.dispose();
           return;
         }
-        setState(() {
-          _latestFrame = evt;
-          _rawRgbImage?.dispose();
-          _rawRgbImage = img;
-        });
+        state.latestFrame = evt;
+        state.rawRgbImage?.dispose();
+        state.rawRgbImage = img;
+        _frameTick.value++;
+        setState(() {});
       },
     );
   }
@@ -128,9 +191,46 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         );
   }
 
-  Widget _buildFrameWidget(BuildContext context) {
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyRepeatEvent) return KeyEventResult.handled;
+    final bool pressed;
+    if (event is KeyDownEvent) {
+      pressed = true;
+    } else if (event is KeyUpEvent) {
+      pressed = false;
+    } else {
+      return KeyEventResult.ignored;
+    }
+
+    final SystemUiAction? action = switch (event.logicalKey) {
+      LogicalKeyboardKey.keyW || LogicalKeyboardKey.arrowUp => SystemUiAction.up,
+      LogicalKeyboardKey.keyS ||
+      LogicalKeyboardKey.arrowDown => SystemUiAction.down,
+      LogicalKeyboardKey.keyA ||
+      LogicalKeyboardKey.arrowLeft => SystemUiAction.left,
+      LogicalKeyboardKey.keyD ||
+      LogicalKeyboardKey.arrowRight => SystemUiAction.right,
+      LogicalKeyboardKey.keyE ||
+      LogicalKeyboardKey.enter ||
+      LogicalKeyboardKey.numpadEnter => SystemUiAction.primary,
+      LogicalKeyboardKey.keyQ ||
+      LogicalKeyboardKey.backslash => SystemUiAction.secondary,
+      LogicalKeyboardKey.semicolon ||
+      LogicalKeyboardKey.backspace => SystemUiAction.back,
+      LogicalKeyboardKey.keyH ||
+      LogicalKeyboardKey.escape => SystemUiAction.home,
+      _ => null,
+    };
+
+    if (action == null) return KeyEventResult.ignored;
+    _sendNavAction(action, pressed: pressed);
+    return KeyEventResult.handled;
+  }
+
+  Widget _buildFrameWidget(BuildContext context, String? displayId) {
     final theme = Theme.of(context);
-    final frame = _latestFrame;
+    final state = displayId != null ? _streams[displayId] : null;
+    final frame = state?.latestFrame;
 
     if (frame == null || frame.data.isEmpty) {
       return Center(
@@ -144,9 +244,10 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              _subscribedDisplayId == null
+              displayId == null
                   ? 'No Zenoh display components discovered'
-                  : 'Waiting for frames from "$_subscribedDisplayId"...',
+                  : 'Waiting for frames from "$displayId"...',
+              textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -163,9 +264,9 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         filterQuality: FilterQuality.medium,
       );
     }
-    if (_rawRgbImage != null) {
+    if (state?.rawRgbImage != null) {
       return RawImage(
-        image: _rawRgbImage,
+        image: state!.rawRgbImage,
         fit: BoxFit.contain,
         filterQuality: FilterQuality.none,
       );
@@ -175,12 +276,16 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
 
   Widget _buildViewport({
     required BuildContext context,
+    required String? displayId,
     required bool focused,
-    required double height,
-    required VoidCallback onFullscreen,
+    double? height,
+    required VoidCallback? onFullscreen,
+    String? titleOverlay,
   }) {
     final theme = Theme.of(context);
-    final frame = _latestFrame;
+    final state = displayId != null ? _streams[displayId] : null;
+    final frame = state?.latestFrame;
+    final fps = state?.fps ?? 0.0;
 
     return Container(
       height: height,
@@ -199,7 +304,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          _buildFrameWidget(context),
+          _buildFrameWidget(context, displayId),
           Positioned(
             top: 8,
             left: 8,
@@ -210,26 +315,29 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                frame != null
-                    ? '${frame.width}x${frame.height} • ${_fps.toStringAsFixed(1)} FPS'
-                    : '${_fps.toStringAsFixed(1)} FPS',
+                [
+                  ?titleOverlay,
+                  if (frame != null) '${frame.width}x${frame.height}',
+                  '${fps.toStringAsFixed(1)} FPS',
+                ].join(' • '),
                 style: theme.textTheme.labelSmall?.copyWith(color: Colors.white),
               ),
             ),
           ),
-          Positioned(
-            top: 4,
-            right: 4,
-            child: IconButton.filledTonal(
-              style: IconButton.styleFrom(
-                backgroundColor: Colors.black54,
-                foregroundColor: Colors.white,
+          if (onFullscreen != null)
+            Positioned(
+              top: 4,
+              right: 4,
+              child: IconButton.filledTonal(
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                  foregroundColor: Colors.white,
+                ),
+                tooltip: 'Fullscreen',
+                icon: const Icon(Icons.fullscreen),
+                onPressed: onFullscreen,
               ),
-              tooltip: 'Fullscreen',
-              icon: const Icon(Icons.fullscreen),
-              onPressed: onFullscreen,
             ),
-          ),
         ],
       ),
     );
@@ -266,18 +374,30 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          dpadBtn(Icons.keyboard_arrow_up, 'Up', SystemUiAction.up),
+          dpadBtn(Icons.keyboard_arrow_up, 'Up (W / ↑)', SystemUiAction.up),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              dpadBtn(Icons.keyboard_arrow_left, 'Left', SystemUiAction.left),
+              dpadBtn(
+                Icons.keyboard_arrow_left,
+                'Left (A / ←)',
+                SystemUiAction.left,
+              ),
               const SizedBox(width: 60),
-              dpadBtn(Icons.keyboard_arrow_right, 'Right', SystemUiAction.right),
+              dpadBtn(
+                Icons.keyboard_arrow_right,
+                'Right (D / →)',
+                SystemUiAction.right,
+              ),
             ],
           ),
           const SizedBox(height: 6),
-          dpadBtn(Icons.keyboard_arrow_down, 'Down', SystemUiAction.down),
+          dpadBtn(
+            Icons.keyboard_arrow_down,
+            'Down (S / ↓)',
+            SystemUiAction.down,
+          ),
         ],
       ),
     );
@@ -345,7 +465,57 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
     );
   }
 
-  Future<void> _openFullscreen() async {
+  Future<void> _openDisplayPickerDialog(List<ComponentSummary> displays) async {
+    final chosen = List<String>.from(_selectedDisplayIds);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Select Displays'),
+          content: SizedBox(
+            width: 360,
+            child: ListView(
+              shrinkWrap: true,
+              children: displays.map((d) {
+                final checked = chosen.contains(d.id);
+                return CheckboxListTile(
+                  value: checked,
+                  title: Text(d.name.isNotEmpty ? d.name : d.id),
+                  subtitle: d.name.isNotEmpty && d.name != d.id
+                      ? Text(d.id)
+                      : null,
+                  onChanged: (v) {
+                    setDialogState(() {
+                      if (v == true) {
+                        if (!chosen.contains(d.id)) chosen.add(d.id);
+                      } else if (chosen.length > 1) {
+                        chosen.remove(d.id);
+                      }
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                if (chosen.isNotEmpty) _setSelectedDisplays(chosen);
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFullscreen(String displayId) async {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
@@ -357,81 +527,101 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         MaterialPageRoute<void>(
           fullscreenDialog: true,
           builder: (ctx) {
-            return Consumer(
-              builder: (ctx, ref, _) {
-                final focused = ref.watch(cloverSessionProvider).systemUiFocused;
-                return Scaffold(
-                  backgroundColor: Colors.black,
-                  body: SafeArea(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _buildFrameWidget(ctx),
-                        Positioned(
-                          top: 12,
-                          left: 16,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${_fps.toStringAsFixed(1)} FPS',
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 8,
-                          right: 12,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+            return Focus(
+              autofocus: true,
+              onKeyEvent: _handleKeyEvent,
+              child: Consumer(
+                builder: (ctx, ref, _) {
+                  final focused =
+                      ref.watch(cloverSessionProvider).systemUiFocused;
+                  return Scaffold(
+                    backgroundColor: Colors.black,
+                    body: SafeArea(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _frameTick,
+                        builder: (ctx, _, _) {
+                          final streamState = _streams[displayId];
+                          final fps = streamState?.fps ?? 0.0;
+                          final frame = streamState?.latestFrame;
+                          return Stack(
+                            fit: StackFit.expand,
                             children: [
-                              FilterChip(
-                                selected: focused,
-                                backgroundColor: Colors.black54,
-                                selectedColor: Colors.white24,
-                                labelStyle:
-                                    const TextStyle(color: Colors.white),
-                                checkmarkColor: Colors.white,
-                                label: Text(focused ? 'Focused' : 'Unfocused'),
-                                onSelected: (val) => _setFocus(val),
-                              ),
-                              const SizedBox(width: 8),
-                              IconButton.filledTonal(
-                                style: IconButton.styleFrom(
-                                  backgroundColor: Colors.black54,
-                                  foregroundColor: Colors.white,
+                              _buildFrameWidget(ctx, displayId),
+                              Positioned(
+                                top: 12,
+                                left: 16,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    frame != null
+                                        ? '${frame.width}x${frame.height} • ${fps.toStringAsFixed(1)} FPS'
+                                        : '${fps.toStringAsFixed(1)} FPS',
+                                    style: const TextStyle(color: Colors.white),
+                                  ),
                                 ),
-                                tooltip: 'Exit Fullscreen',
-                                icon: const Icon(Icons.fullscreen_exit),
-                                onPressed: () => Navigator.of(ctx).pop(),
+                              ),
+                              Positioned(
+                                top: 8,
+                                right: 12,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    FilterChip(
+                                      selected: focused,
+                                      backgroundColor: Colors.black54,
+                                      selectedColor: Colors.white24,
+                                      labelStyle: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                      checkmarkColor: Colors.white,
+                                      label: Text(
+                                        focused ? 'Focused' : 'Unfocused',
+                                      ),
+                                      onSelected: (val) => _setFocus(val),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    IconButton.filledTonal(
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: Colors.black54,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      tooltip: 'Exit Fullscreen',
+                                      icon: const Icon(Icons.fullscreen_exit),
+                                      onPressed: () => Navigator.of(ctx).pop(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Positioned(
+                                left: 20,
+                                bottom: 20,
+                                child: _buildDPad(transparent: true),
+                              ),
+                              Positioned(
+                                right: 20,
+                                bottom: 20,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 280,
+                                  ),
+                                  child: _buildActionCluster(transparent: true),
+                                ),
                               ),
                             ],
-                          ),
-                        ),
-                        Positioned(
-                          left: 20,
-                          bottom: 20,
-                          child: _buildDPad(transparent: true),
-                        ),
-                        Positioned(
-                          right: 20,
-                          bottom: 20,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 280),
-                            child: _buildActionCluster(transparent: true),
-                          ),
-                        ),
-                      ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             );
           },
         ),
@@ -442,10 +632,183 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
     }
   }
 
+  Widget _buildDisplaySection(
+    BuildContext context,
+    List<ComponentSummary> displays,
+    bool focused, {
+    required bool isWide,
+  }) {
+    final theme = Theme.of(context);
+    final activeIds = _selectedDisplayIds
+        .where((id) => displays.any((d) => d.id == id))
+        .toList();
+
+    final Widget viewportArea;
+    if (activeIds.length > 1) {
+      viewportArea = Dashboard<String>(
+        controller: _dashboardController,
+        slotAspectRatio: 1.35,
+        breakpoints: {0.0: 4, 600.0: 8},
+        itemBuilder: (context, item) {
+          final disp = displays.where((d) => d.id == item.id).firstOrNull;
+          final label = disp != null && disp.name.isNotEmpty
+              ? disp.name
+              : item.id;
+          return _buildViewport(
+            context: context,
+            displayId: item.id,
+            focused: focused,
+            onFullscreen: () => _openFullscreen(item.id),
+            titleOverlay: label,
+          );
+        },
+      );
+    } else {
+      final primaryId = activeIds.isNotEmpty ? activeIds.first : null;
+      viewportArea = _buildViewport(
+        context: context,
+        displayId: primaryId,
+        focused: focused,
+        height: isWide ? null : 260,
+        onFullscreen: primaryId != null
+            ? () => _openFullscreen(primaryId)
+            : null,
+      );
+    }
+
+    final selectorBar = Row(
+      children: [
+        const Icon(Icons.monitor, size: 18),
+        const SizedBox(width: 8),
+        if (displays.isNotEmpty)
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: activeIds.isNotEmpty
+                  ? activeIds.first
+                  : displays.first.id,
+              decoration: const InputDecoration(
+                labelText: 'Display',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: displays
+                  .map(
+                    (d) => DropdownMenuItem(
+                      value: d.id,
+                      child: Text(
+                        d.name.isNotEmpty && d.name != d.id
+                            ? '${d.name} (${d.id})'
+                            : d.id,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) _setSelectedDisplays([val]);
+              },
+            ),
+          )
+        else
+          Expanded(
+            child: Text(
+              'No display components registered on this instance',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (displays.length > 1) ...[
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: () => _openDisplayPickerDialog(displays),
+            icon: const Icon(Icons.grid_view, size: 18),
+            label: Text(
+              activeIds.length > 1
+                  ? 'Displays (${activeIds.length})'
+                  : 'Multi-View',
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (isWide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: viewportArea),
+          const SizedBox(height: 12),
+          selectorBar,
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (activeIds.length > 1)
+          SizedBox(height: 360, child: viewportArea)
+        else
+          viewportArea,
+        const SizedBox(height: 12),
+        selectorBar,
+      ],
+    );
+  }
+
+  Widget _buildControlsCard(BuildContext context, bool focused) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.gamepad),
+                const SizedBox(width: 8),
+                Text('Controls', style: theme.textTheme.titleMedium),
+                const Spacer(),
+                FilterChip(
+                  selected: focused,
+                  avatar: Icon(
+                    focused
+                        ? Icons.center_focus_strong
+                        : Icons.center_focus_weak,
+                    size: 18,
+                  ),
+                  label: Text(focused ? 'Focused' : 'Unfocused'),
+                  onSelected: (val) => _setFocus(val),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Center(child: _buildDPad()),
+            const SizedBox(height: 16),
+            Center(child: _buildActionCluster()),
+            const SizedBox(height: 14),
+            Center(
+              child: Text(
+                'Keys: WASD/Arrows • E/Enter Primary • Q/\\ Secondary • ;/Bksp Back • H/Esc Home',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(cloverSessionProvider);
-    final theme = Theme.of(context);
     final focused = session.systemUiFocused;
 
     final displays = session.modules
@@ -453,124 +816,68 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         .where((c) => c.componentKind.contains('Display'))
         .toList();
 
-    if (displays.isNotEmpty && _subscribedDisplayId == null) {
+    if (displays.isNotEmpty && _selectedDisplayIds.isEmpty) {
+      final defaultDisplay = displays.firstWhere(
+        (d) =>
+            d.id.contains('internal') ||
+            d.name.toLowerCase().contains('internal'),
+        orElse: () => displays.first,
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _subscribeToDisplay(displays.first.id);
+        if (mounted && _selectedDisplayIds.isEmpty) {
+          _setSelectedDisplays([defaultDisplay.id]);
+        }
       });
     }
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _buildViewport(
-          context: context,
-          focused: focused,
-          height: 260,
-          onFullscreen: _openFullscreen,
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            const Icon(Icons.monitor, size: 18),
-            const SizedBox(width: 8),
-            if (displays.isNotEmpty)
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: displays.any((d) => d.id == _subscribedDisplayId)
-                      ? _subscribedDisplayId
-                      : displays.first.id,
-                  decoration: const InputDecoration(
-                    labelText: 'Display',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: displays
-                      .map(
-                        (d) => DropdownMenuItem(
-                          value: d.id,
-                          child: Text(
-                            d.name.isNotEmpty && d.name != d.id
-                                ? '${d.name} (${d.id})'
-                                : d.id,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) _subscribeToDisplay(val);
-                  },
-                ),
-              )
-            else
-              Expanded(
-                child: Text(
-                  'No display components registered on this instance',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    return Focus(
+      focusNode: _keyboardFocusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => _keyboardFocusNode.requestFocus(),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 840;
+            if (isWide) {
+              return Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.gamepad),
-                    const SizedBox(width: 8),
-                    Text('Controls', style: theme.textTheme.titleMedium),
-                    const Spacer(),
-                    FilterChip(
-                      selected: focused,
-                      avatar: Icon(
-                        focused
-                            ? Icons.center_focus_strong
-                            : Icons.center_focus_weak,
-                        size: 18,
+                    Expanded(
+                      flex: 3,
+                      child: _buildDisplaySection(
+                        context,
+                        displays,
+                        focused,
+                        isWide: true,
                       ),
-                      label: Text(focused ? 'Focused' : 'Unfocused'),
-                      onSelected: (val) => _setFocus(val),
+                    ),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 340,
+                      child: SingleChildScrollView(
+                        child: _buildControlsCard(context, focused),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final dpad = _buildDPad();
-                    final actions = _buildActionCluster();
-                    if (constraints.maxWidth < 520) {
-                      return Column(
-                        children: [
-                          Center(child: dpad),
-                          const SizedBox(height: 20),
-                          Center(child: actions),
-                        ],
-                      );
-                    }
-                    return Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        dpad,
-                        const SizedBox(width: 24),
-                        Expanded(child: Center(child: actions)),
-                      ],
-                    );
-                  },
-                ),
+              );
+            }
+
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _buildDisplaySection(context, displays, focused, isWide: false),
+                const SizedBox(height: 16),
+                _buildControlsCard(context, focused),
               ],
-            ),
-          ),
+            );
+          },
         ),
-      ],
+      ),
     );
   }
 }

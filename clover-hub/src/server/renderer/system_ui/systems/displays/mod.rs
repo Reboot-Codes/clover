@@ -295,7 +295,7 @@ pub fn display_registrar(
 
               let internal = display_id.contains("internal");
               // Spawn offscreen Camera3d rendering to this texture
-              commands.spawn((
+              let mut cam_entity = commands.spawn((
                 Camera3d::default(),
                 Camera {
                   clear_color: Color::srgb(0.0, 0.0, 0.0).into(),
@@ -310,6 +310,14 @@ pub fn display_registrar(
                 Composition::new(internal),
                 ContentViewport::compute(width as u32, height as u32, internal),
               ));
+              if !internal {
+                cam_entity.insert(sensor_fusion::SensorFusionExternalCamera {
+                  display_id: display_id.clone(),
+                  layer: layer_idx,
+                  width: width as u16,
+                  height: height as u16,
+                });
+              }
 
               let target_fps = physical_display_component.target_fps.unwrap_or(24).max(24);
               let is_simulated = matches!(

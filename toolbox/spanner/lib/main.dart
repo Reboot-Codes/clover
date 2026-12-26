@@ -6,10 +6,22 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:spanner/router.dart';
 import 'package:spanner/services/clover_state.dart';
 import 'package:spanner/src/rust/frb_generated.dart';
+import 'package:window_manager/window_manager.dart';
 
 /// Entrypoint for Spanner: initializes the CarbonSteel Rust bridge before launching the UI.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+    await windowManager.ensureInitialized();
+    const windowOptions = WindowOptions(
+      minimumSize: Size(420, 560),
+      titleBarStyle: TitleBarStyle.hidden,
+    );
+    await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
+  }
   await RustLib.init(
     externalLibrary: (Platform.isLinux || Platform.isAndroid)
         ? ExternalLibrary.open('libcarbon_steel.so')
@@ -51,6 +63,13 @@ class MyApp extends ConsumerWidget {
       theme: _generateTheme(false),
       darkTheme: _generateTheme(true),
       themeMode: _parseThemeMode(settings.themeMode),
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+          return DragToResizeArea(child: child);
+        }
+        return child;
+      },
     );
   }
 }

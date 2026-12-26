@@ -8092,6 +8092,10 @@ name = "sensor_fusion"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "polaris",
+ "serde",
+ "serde_json",
+ "tokio",
  "zenoh",
 ]
 

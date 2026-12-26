@@ -123,7 +123,7 @@ class ConfiguratorShell extends ConsumerWidget {
         final bool isSmall = constraints.maxWidth < 600;
 
         return Scaffold(
-          appBar: AppBar(
+          appBar: SpannerAppBar(
             leading: BackButton(onPressed: () => context.go("/")),
             title: const Text("Spanner"),
             actions: [

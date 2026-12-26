@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 // Landings
 import 'package:spanner/features/welcome/screens/landing.dart';
@@ -15,6 +16,7 @@ import 'package:spanner/features/configurator/screens/modules/overview.dart';
 import 'package:spanner/features/configurator/screens/gestures/quick_settings.dart';
 import 'package:spanner/features/configurator/screens/apps/apps_list.dart';
 import 'package:spanner/features/configurator/screens/remote/system_ui_remote.dart';
+import 'package:spanner/features/configurator/screens/repos/detail.dart';
 import 'package:spanner/features/configurator/screens/repos/repo_list.dart';
 
 // Repository Manager
@@ -57,16 +59,28 @@ final router = GoRouter(
             ),
             StatefulShellBranch(
               routes: [
-                GoRoute(
-                  path: '/modules',
-                  builder: (context, state) =>
-                      const ConfiguratorModulesOverview(),
+                ShellRoute(
+                  builder: (context, state, child) => ModulesMasterDetailShell(
+                    selectedModuleId: state.pathParameters['moduleId'],
+                    child: child,
+                  ),
                   routes: [
                     GoRoute(
-                      path: ':moduleId',
-                      builder: (context, state) => ModuleDetailScreen(
-                        moduleId: state.pathParameters['moduleId']!,
+                      path: '/modules',
+                      builder: (context, state) => const Center(
+                        child: Text(
+                          'Select a module to inspect and simulate.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
                       ),
+                      routes: [
+                        GoRoute(
+                          path: ':moduleId',
+                          builder: (context, state) => ModuleDetailScreen(
+                            moduleId: state.pathParameters['moduleId']!,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -90,9 +104,34 @@ final router = GoRouter(
             ),
             StatefulShellBranch(
               routes: [
-                GoRoute(
-                  path: '/repos',
-                  builder: (context, state) => const RepoList(),
+                ShellRoute(
+                  builder: (context, state, child) => ReposMasterDetailShell(
+                    selectedRepoId: state.pathParameters['repoId'] != null
+                        ? Uri.decodeComponent(state.pathParameters['repoId']!)
+                        : null,
+                    child: child,
+                  ),
+                  routes: [
+                    GoRoute(
+                      path: '/repos',
+                      builder: (context, state) => const Center(
+                        child: Text(
+                          'Select a repository to view details.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      ),
+                      routes: [
+                        GoRoute(
+                          path: ':repoId',
+                          builder: (context, state) => RepoDetailScreen(
+                            repoId: Uri.decodeComponent(
+                              state.pathParameters['repoId']!,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
             ),
