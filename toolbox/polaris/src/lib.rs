@@ -928,4 +928,39 @@ mod tests {
     assert_eq!(evt.node_id, "sf_pulse");
     assert_eq!(evt.kind, PolarisUiEventKind::Toggle(true));
   }
+
+  #[test]
+  fn test_polaris_row_navigation_and_disabled_skip() {
+    let root = PolarisWidget::Row {
+      id: "row".to_string(),
+      gap: 4.0,
+      padding: 2.0,
+      children: vec![
+        PolarisWidget::Button {
+          id: "btn_a".to_string(),
+          label: "A".to_string(),
+          enabled: true,
+        },
+        PolarisWidget::Button {
+          id: "btn_disabled".to_string(),
+          label: "Disabled".to_string(),
+          enabled: false,
+        },
+        PolarisWidget::Button {
+          id: "btn_b".to_string(),
+          label: "B".to_string(),
+          enabled: true,
+        },
+      ],
+    };
+
+    let mut surface = PolarisSurface::new("com.example.row", root);
+    assert_eq!(surface.focused_node_id.as_deref(), Some("btn_a"));
+
+    surface.handle_navigation(PolarisNavAction::Right);
+    assert_eq!(surface.focused_node_id.as_deref(), Some("btn_b"));
+
+    let back = surface.handle_navigation(PolarisNavAction::Back).unwrap();
+    assert_eq!(back.kind, PolarisUiEventKind::Back);
+  }
 }

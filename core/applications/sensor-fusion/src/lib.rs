@@ -740,4 +740,29 @@ mod tests {
     assert!(apply_polaris_action(&mut state, &evt).is_none());
     assert!(!state.auto_gestures_enabled);
   }
+
+  #[test]
+  fn test_sensor_fusion_auto_gestures_disabled_and_acoustic_alert() {
+    let alert = serde_json::json!({
+      "payload": {
+        "AcousticPeak": {
+          "peak_level_db": 82.0
+        }
+      }
+    });
+    let sample = parse_modman_alert("mic_front", &alert).expect("should parse AcousticPeak");
+    assert_eq!(sample.kind, "AcousticPeak");
+
+    let mut disabled_state = FusionState {
+      auto_gestures_enabled: false,
+      ..Default::default()
+    };
+    assert!(evaluate_fusion_step(&mut disabled_state, &sample).is_none());
+    assert_eq!(disabled_state.emotion, FusionEmotion::Alert);
+
+    let mut enabled_state = FusionState::default();
+    let trigger = evaluate_fusion_step(&mut enabled_state, &sample).expect("should trigger Alert");
+    assert_eq!(enabled_state.emotion, FusionEmotion::Alert);
+    assert_eq!(trigger.gesture_name, "alert_perk");
+  }
 }
