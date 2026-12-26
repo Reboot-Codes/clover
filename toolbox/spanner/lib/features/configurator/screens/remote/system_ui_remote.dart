@@ -42,7 +42,7 @@ class _DisplayStreamState {
 /// Defaults to the first internal display, supports multi-display selection in
 /// a `SliverDashboard`, places display(s) on the left and controls on the right
 /// on wide viewports, and provides keyboard shortcuts (`WASD`/Arrows, `E`/`Enter`,
-/// `Q`/`\`, `;`/`Backspace`, `H`/`Esc`).
+/// `Q`/`\`, `;`/`Backspace`, `H`/`Tab`).
 class SystemUiRemoteScreen extends ConsumerStatefulWidget {
   const SystemUiRemoteScreen({super.key});
 
@@ -65,6 +65,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
       initialSlotCount: 8,
       initialLayout: const [],
     );
+    _dashboardController.isEditing.value = ref.read(dashboardEditModeProvider);
   }
 
   @override
@@ -97,8 +98,13 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
           _decodeRawRgb(state, evt);
         } else {
           state.latestFrame = evt;
-          state.rawRgbImage?.dispose();
+          final oldImg = state.rawRgbImage;
           state.rawRgbImage = null;
+          if (oldImg != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              oldImg.dispose();
+            });
+          }
           _frameTick.value++;
           setState(() {});
         }
@@ -109,17 +115,28 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
     if (targetIds.length > 1) {
       final cols = _dashboardController.slotCount.value;
       final itemWidth = cols >= 8 ? 4 : cols;
+      final savedList =
+          ref.read(spannerSettingsProvider).value?.remoteDashboardLayout ??
+              const <Map<String, dynamic>>[];
+      final savedById = <String, Map<String, dynamic>>{
+        for (final item in savedList)
+          if (item['id'] is String) item['id'] as String: item,
+      };
       final layout = <LayoutItem>[];
       for (int i = 0; i < targetIds.length; i++) {
+        final id = targetIds[i];
+        final saved = savedById[id];
         final col = (i * itemWidth) % cols;
         final row = ((i * itemWidth) ~/ cols) * 3;
         layout.add(
           LayoutItem(
-            id: targetIds[i],
-            x: col,
-            y: row,
-            w: itemWidth,
-            h: 3,
+            id: id,
+            x: (saved?['x'] as num?)?.toInt() ?? col,
+            y: (saved?['y'] as num?)?.toInt() ?? row,
+            w: (saved?['w'] as num?)?.toInt() ?? itemWidth,
+            h: (saved?['h'] as num?)?.toInt() ?? 3,
+            minW: 2,
+            minH: 2,
           ),
         );
       }
@@ -128,7 +145,20 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         initialSlotCount: 8,
         initialLayout: layout,
       );
+      _dashboardController.isEditing.value =
+          ref.read(dashboardEditModeProvider);
     }
+  }
+
+  void _persistRemoteLayout() {
+    if (_selectedDisplayIds.length <= 1) return;
+    final current = ref.read(spannerSettingsProvider).value;
+    if (current == null) return;
+    ref.read(spannerSettingsProvider.notifier).updateSettings(
+          current.copyWith(
+            remoteDashboardLayout: _dashboardController.exportLayout(),
+          ),
+        );
   }
 
   void _setSelectedDisplays(List<String> ids) {
@@ -163,8 +193,13 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
           return;
         }
         state.latestFrame = evt;
-        state.rawRgbImage?.dispose();
+        final oldImg = state.rawRgbImage;
         state.rawRgbImage = img;
+        if (oldImg != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            oldImg.dispose();
+          });
+        }
         _frameTick.value++;
         setState(() {});
       },
@@ -202,6 +237,22 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
       return KeyEventResult.ignored;
     }
 
+    if (event.logicalKey == LogicalKeyboardKey.keyF &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed) {
+      if (pressed && _selectedDisplayIds.isNotEmpty) {
+        final targetId = _selectedDisplayIds.length == 1
+            ? _selectedDisplayIds.first
+            : _selectedDisplayIds.firstWhere(
+                (id) => id.contains('internal'),
+                orElse: () => _selectedDisplayIds.first,
+              );
+        _openFullscreen(targetId);
+      }
+      return KeyEventResult.handled;
+    }
+
     final SystemUiAction? action = switch (event.logicalKey) {
       LogicalKeyboardKey.keyW || LogicalKeyboardKey.arrowUp => SystemUiAction.up,
       LogicalKeyboardKey.keyS ||
@@ -218,7 +269,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
       LogicalKeyboardKey.semicolon ||
       LogicalKeyboardKey.backspace => SystemUiAction.back,
       LogicalKeyboardKey.keyH ||
-      LogicalKeyboardKey.escape => SystemUiAction.home,
+      LogicalKeyboardKey.tab => SystemUiAction.home,
       _ => null,
     };
 
@@ -649,17 +700,21 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
         controller: _dashboardController,
         slotAspectRatio: 1.35,
         breakpoints: {0.0: 4, 600.0: 8},
+        dragStartGesture: DragStartGesture.tap,
         itemBuilder: (context, item) {
           final disp = displays.where((d) => d.id == item.id).firstOrNull;
           final label = disp != null && disp.name.isNotEmpty
               ? disp.name
               : item.id;
-          return _buildViewport(
-            context: context,
-            displayId: item.id,
-            focused: focused,
-            onFullscreen: () => _openFullscreen(item.id),
-            titleOverlay: label,
+          return ValueListenableBuilder<int>(
+            valueListenable: _frameTick,
+            builder: (context, _, _) => _buildViewport(
+              context: context,
+              displayId: item.id,
+              focused: focused,
+              onFullscreen: () => _openFullscreen(item.id),
+              titleOverlay: label,
+            ),
           );
         },
       );
@@ -678,48 +733,51 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
 
     final selectorBar = Row(
       children: [
-        const Icon(Icons.monitor, size: 18),
-        const SizedBox(width: 8),
-        if (displays.isNotEmpty)
-          Expanded(
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              initialValue: activeIds.isNotEmpty
-                  ? activeIds.first
-                  : displays.first.id,
-              decoration: const InputDecoration(
-                labelText: 'Display',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: displays
-                  .map(
-                    (d) => DropdownMenuItem(
-                      value: d.id,
-                      child: Text(
-                        d.name.isNotEmpty && d.name != d.id
-                            ? '${d.name} (${d.id})'
-                            : d.id,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
+        if (activeIds.length <= 1) ...[
+          const Icon(Icons.monitor, size: 18),
+          const SizedBox(width: 8),
+          if (displays.isNotEmpty)
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: activeIds.isNotEmpty
+                    ? activeIds.first
+                    : displays.first.id,
+                decoration: const InputDecoration(
+                  labelText: 'Display',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: displays
+                    .map(
+                      (d) => DropdownMenuItem(
+                        value: d.id,
+                        child: Text(
+                          d.name.isNotEmpty && d.name != d.id
+                              ? '${d.name} (${d.id})'
+                              : d.id,
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                        ),
                       ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (val) {
-                if (val != null) _setSelectedDisplays([val]);
-              },
-            ),
-          )
-        else
-          Expanded(
-            child: Text(
-              'No display components registered on this instance',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) _setSelectedDisplays([val]);
+                },
+              ),
+            )
+          else
+            Expanded(
+              child: Text(
+                'No display components registered on this instance',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
+        ] else
+          const Spacer(),
         if (displays.length > 1) ...[
           const SizedBox(width: 8),
           OutlinedButton.icon(
@@ -793,7 +851,7 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
             const SizedBox(height: 14),
             Center(
               child: Text(
-                'Keys: WASD/Arrows • E/Enter Primary • Q/\\ Secondary • ;/Bksp Back • H/Esc Home',
+                'Keys: WASD/Arrows • E/Enter Primary • Q/\\ Secondary • ;/Bksp Back • H/Tab Home • F Fullscreen',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -810,11 +868,29 @@ class _SystemUiRemoteScreenState extends ConsumerState<SystemUiRemoteScreen> {
   Widget build(BuildContext context) {
     final session = ref.watch(cloverSessionProvider);
     final focused = session.systemUiFocused;
+    ref.listen<bool>(dashboardEditModeProvider, (prev, next) {
+      _dashboardController.isEditing.value = next;
+      if (prev == true && !next) {
+        _persistRemoteLayout();
+      }
+    });
 
     final displays = session.modules
         .expand((m) => m.componentDetails)
         .where((c) => c.componentKind.contains('Display'))
         .toList();
+
+    final activeDisplayCount = _selectedDisplayIds
+        .where((id) => displays.any((d) => d.id == id))
+        .length;
+    final hasDashboard = activeDisplayCount > 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref
+            .read(remoteDashboardAvailableProvider.notifier)
+            .setAvailable(hasDashboard);
+      }
+    });
 
     if (displays.isNotEmpty && _selectedDisplayIds.isEmpty) {
       final defaultDisplay = displays.firstWhere(

@@ -33,11 +33,13 @@ class SpannerAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final desktop = isSpannerDesktop();
-    final bar = AppBar(
+    return AppBar(
       toolbarHeight: desktop ? 40.0 : kToolbarHeight,
       automaticallyImplyLeading: automaticallyImplyLeading,
       leading: leading,
       bottom: bottom,
+      flexibleSpace:
+          desktop ? const DragToMoveArea(child: SizedBox.expand()) : null,
       title: desktop && title != null
           ? DefaultTextStyle.merge(
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -48,8 +50,6 @@ class SpannerAppBar extends StatelessWidget implements PreferredSizeWidget {
       actionsIconTheme: desktop ? const IconThemeData(size: 18) : null,
       actions: actions,
     );
-    if (!desktop) return bar;
-    return DragToMoveArea(child: bar);
   }
 }
 

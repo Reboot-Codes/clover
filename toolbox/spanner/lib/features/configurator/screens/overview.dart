@@ -20,6 +20,25 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
   bool _autoScrollLogs = true;
   bool _programmaticScroll = false;
   int _lastLogCount = 0;
+  bool _restoredSavedLayout = false;
+
+  void _tryRestoreLayout(List<Map<String, dynamic>>? saved) {
+    if (_restoredSavedLayout || saved == null || saved.isEmpty) return;
+    _restoredSavedLayout = true;
+    try {
+      _dashboardController.importLayout(saved);
+    } catch (_) {}
+  }
+
+  void _persistLayout() {
+    final current = ref.read(spannerSettingsProvider).value;
+    if (current == null) return;
+    ref.read(spannerSettingsProvider.notifier).updateSettings(
+          current.copyWith(
+            overviewDashboardLayout: _dashboardController.exportLayout(),
+          ),
+        );
+  }
 
   @override
   void initState() {
@@ -64,6 +83,9 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
       ],
     );
     _dashboardController.isEditing.value = ref.read(dashboardEditModeProvider);
+    _tryRestoreLayout(
+      ref.read(spannerSettingsProvider).value?.overviewDashboardLayout,
+    );
   }
 
   void _scrollLogsToBottom() {
@@ -522,9 +544,14 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(cloverSessionProvider);
-    ref.listen<bool>(dashboardEditModeProvider, (_, next) {
+    ref.listen<AsyncValue<SpannerSettings>>(spannerSettingsProvider, (_, next) {
+      _tryRestoreLayout(next.value?.overviewDashboardLayout);
+    });
+    ref.listen<bool>(dashboardEditModeProvider, (prev, next) {
       _dashboardController.isEditing.value = next;
+      if (prev == true && !next) {
+        _persistLayout();
+      }
     });
 
     return Padding(

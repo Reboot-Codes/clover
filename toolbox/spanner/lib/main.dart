@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -31,8 +32,51 @@ Future<void> main() async {
 }
 
 /// Root Material application configured with GoRouter and adaptive light/dark themes.
-class MyApp extends ConsumerWidget {
+class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
+
+  @override
+  ConsumerState<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends ConsumerState<MyApp> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    super.dispose();
+  }
+
+  bool _handleGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted) return false;
+    final kb = HardwareKeyboard.instance;
+    final ctrlOrMeta = kb.isControlPressed || kb.isMetaPressed;
+    if (event.logicalKey == LogicalKeyboardKey.comma &&
+        ctrlOrMeta &&
+        !kb.isAltPressed &&
+        !kb.isShiftPressed) {
+      final path = router.routerDelegate.currentConfiguration.uri.path;
+      if (path != '/settings') {
+        router.push('/settings');
+      }
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        !ctrlOrMeta &&
+        !kb.isAltPressed) {
+      final nav = router.routerDelegate.navigatorKey.currentState;
+      if (nav != null) {
+        nav.maybePop();
+        return true;
+      }
+    }
+    return false;
+  }
 
   ThemeData _generateTheme(bool isDark) {
     return ThemeData(
@@ -54,7 +98,7 @@ class MyApp extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final settings = ref.watch(spannerSettingsProvider).value ??
         const SpannerSettings();
     return MaterialApp.router(

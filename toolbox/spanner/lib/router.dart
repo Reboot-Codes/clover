@@ -15,9 +15,8 @@ import 'package:spanner/features/configurator/screens/modules/detail.dart';
 import 'package:spanner/features/configurator/screens/modules/overview.dart';
 import 'package:spanner/features/configurator/screens/gestures/quick_settings.dart';
 import 'package:spanner/features/configurator/screens/apps/apps_list.dart';
+import 'package:spanner/features/configurator/screens/apps/detail.dart';
 import 'package:spanner/features/configurator/screens/remote/system_ui_remote.dart';
-import 'package:spanner/features/configurator/screens/repos/detail.dart';
-import 'package:spanner/features/configurator/screens/repos/repo_list.dart';
 
 // Repository Manager
 import 'package:spanner/features/repo_manager/components/shell.dart';
@@ -96,36 +95,28 @@ final router = GoRouter(
             ),
             StatefulShellBranch(
               routes: [
-                GoRoute(
-                  path: '/apps',
-                  builder: (context, state) => const ConfiguratorAppsList(),
-                ),
-              ],
-            ),
-            StatefulShellBranch(
-              routes: [
                 ShellRoute(
-                  builder: (context, state, child) => ReposMasterDetailShell(
-                    selectedRepoId: state.pathParameters['repoId'] != null
-                        ? Uri.decodeComponent(state.pathParameters['repoId']!)
+                  builder: (context, state, child) => AppsMasterDetailShell(
+                    selectedAppId: state.pathParameters['appId'] != null
+                        ? Uri.decodeComponent(state.pathParameters['appId']!)
                         : null,
                     child: child,
                   ),
                   routes: [
                     GoRoute(
-                      path: '/repos',
+                      path: '/apps',
                       builder: (context, state) => const Center(
                         child: Text(
-                          'Select a repository to view details.',
+                          'Select an application to inspect and manage.',
                           style: TextStyle(color: Colors.grey),
                         ),
                       ),
                       routes: [
                         GoRoute(
-                          path: ':repoId',
-                          builder: (context, state) => RepoDetailScreen(
-                            repoId: Uri.decodeComponent(
-                              state.pathParameters['repoId']!,
+                          path: ':appId',
+                          builder: (context, state) => AppDetailScreen(
+                            appId: Uri.decodeComponent(
+                              state.pathParameters['appId']!,
                             ),
                           ),
                         ),
@@ -203,16 +194,11 @@ final router = GoRouter(
 
     GoRoute(path: "/wizard", builder: (context, state) => WizardShell()),
 
-    ShellRoute(
-      builder: (context, state, child) {
-        return SettingsShell(child: child);
-      },
-      routes: [
-        GoRoute(
-          path: "/settings",
-          builder: (context, state) => const SettingsCategories(),
-        ),
-      ],
+    GoRoute(
+      path: "/settings",
+      builder: (context, state) => const SettingsShell(
+        child: SettingsMasterDetailShell(),
+      ),
     ),
     GoRoute(path: "/", builder: (context, state) => const LandingPage()),
   ],

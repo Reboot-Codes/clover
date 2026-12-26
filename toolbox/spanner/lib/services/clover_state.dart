@@ -706,6 +706,23 @@ final dashboardEditModeProvider =
   DashboardEditModeNotifier.new,
 );
 
+/// Tracks whether the Remote screen currently renders the multi-display SliverDashboard.
+class RemoteDashboardAvailableNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  /// Updates whether the multi-display dashboard is active on Remote.
+  void setAvailable(bool available) {
+    if (state != available) state = available;
+  }
+}
+
+/// Riverpod provider indicating if Remote's multi-display dashboard is active.
+final remoteDashboardAvailableProvider =
+    NotifierProvider<RemoteDashboardAvailableNotifier, bool>(
+  RemoteDashboardAvailableNotifier.new,
+);
+
 /// Persistent user preferences for Spanner.
 class SpannerSettings {
   final String themeMode;
@@ -713,6 +730,8 @@ class SpannerSettings {
   final int discoveryTimeoutMs;
   final bool autoScrollLogs;
   final int maxLogLines;
+  final List<Map<String, dynamic>>? overviewDashboardLayout;
+  final List<Map<String, dynamic>>? remoteDashboardLayout;
 
   const SpannerSettings({
     this.themeMode = 'system',
@@ -720,6 +739,8 @@ class SpannerSettings {
     this.discoveryTimeoutMs = 1500,
     this.autoScrollLogs = true,
     this.maxLogLines = 250,
+    this.overviewDashboardLayout,
+    this.remoteDashboardLayout,
   });
 
   SpannerSettings copyWith({
@@ -728,6 +749,8 @@ class SpannerSettings {
     int? discoveryTimeoutMs,
     bool? autoScrollLogs,
     int? maxLogLines,
+    List<Map<String, dynamic>>? overviewDashboardLayout,
+    List<Map<String, dynamic>>? remoteDashboardLayout,
   }) {
     return SpannerSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -735,7 +758,19 @@ class SpannerSettings {
       discoveryTimeoutMs: discoveryTimeoutMs ?? this.discoveryTimeoutMs,
       autoScrollLogs: autoScrollLogs ?? this.autoScrollLogs,
       maxLogLines: maxLogLines ?? this.maxLogLines,
+      overviewDashboardLayout:
+          overviewDashboardLayout ?? this.overviewDashboardLayout,
+      remoteDashboardLayout:
+          remoteDashboardLayout ?? this.remoteDashboardLayout,
     );
+  }
+
+  static List<Map<String, dynamic>>? _decodeLayout(dynamic raw) {
+    if (raw is! List) return null;
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   factory SpannerSettings.fromJson(Map<String, dynamic> json) =>
@@ -746,6 +781,8 @@ class SpannerSettings {
         discoveryTimeoutMs: (json['discoveryTimeoutMs'] as num?)?.toInt() ?? 1500,
         autoScrollLogs: (json['autoScrollLogs'] as bool?) ?? true,
         maxLogLines: (json['maxLogLines'] as num?)?.toInt() ?? 250,
+        overviewDashboardLayout: _decodeLayout(json['overviewDashboardLayout']),
+        remoteDashboardLayout: _decodeLayout(json['remoteDashboardLayout']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -754,6 +791,10 @@ class SpannerSettings {
         'discoveryTimeoutMs': discoveryTimeoutMs,
         'autoScrollLogs': autoScrollLogs,
         'maxLogLines': maxLogLines,
+        if (overviewDashboardLayout != null)
+          'overviewDashboardLayout': overviewDashboardLayout,
+        if (remoteDashboardLayout != null)
+          'remoteDashboardLayout': remoteDashboardLayout,
       };
 }
 

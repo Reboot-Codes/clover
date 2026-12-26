@@ -55,7 +55,8 @@ pkgs.dockerTools.buildLayeredImage {
   };
 
   extraCommands = ''
-    mkdir -p tmp
+    mkdir -p tmp usr/bin
     chmod 1777 tmp
+    ln -sf /bin/env usr/bin/env
   '';
 }

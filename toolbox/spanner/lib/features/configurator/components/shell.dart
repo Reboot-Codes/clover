@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -46,12 +47,6 @@ const List<NavDestinationConfig> defaultNavDestinations = [
     selectedIcon: Icons.code,
   ),
   NavDestinationConfig(
-    id: 'repos',
-    label: 'Repos',
-    icon: Icons.cloud_outlined,
-    selectedIcon: Icons.cloud,
-  ),
-  NavDestinationConfig(
     id: 'remote',
     label: 'Remote',
     icon: Icons.gamepad_outlined,
@@ -60,63 +55,242 @@ const List<NavDestinationConfig> defaultNavDestinations = [
 ];
 
 /// Shell layout wrapping Configurator tabs with responsive navigation and AppBar actions.
-class ConfiguratorShell extends ConsumerWidget {
+class ConfiguratorShell extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
 
   const ConfiguratorShell({super.key, required this.navigationShell});
 
+  @override
+  ConsumerState<ConfiguratorShell> createState() => _ConfiguratorShellState();
+}
+
+class _ConfiguratorShellState extends ConsumerState<ConfiguratorShell> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
+    super.dispose();
+  }
+
   void _onTabSelected(int index) {
-    navigationShell.goBranch(
+    widget.navigationShell.goBranch(
       index,
-      initialLocation: index == navigationShell.currentIndex,
+      initialLocation: index == widget.navigationShell.currentIndex,
     );
+  }
+
+  bool _handleGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+
+    final kb = HardwareKeyboard.instance;
+    final ctrl = kb.isControlPressed;
+    final meta = kb.isMetaPressed;
+    final shift = kb.isShiftPressed;
+    final alt = kb.isAltPressed;
+    final ctrlOrMeta = ctrl || meta;
+
+    if (event.logicalKey == LogicalKeyboardKey.tab && ctrl && !alt && !meta) {
+      final count = defaultNavDestinations.length;
+      final delta = shift ? -1 : 1;
+      final next =
+          (widget.navigationShell.currentIndex + delta + count) % count;
+      _onTabSelected(next);
+      return true;
+    }
+
+    if (ctrlOrMeta && !alt && !shift) {
+      final int? tabIndex = switch (event.logicalKey) {
+        LogicalKeyboardKey.digit1 => 0,
+        LogicalKeyboardKey.digit2 => 1,
+        LogicalKeyboardKey.digit3 => 2,
+        LogicalKeyboardKey.digit4 => 3,
+        LogicalKeyboardKey.digit5 => 4,
+        _ => null,
+      };
+      if (tabIndex != null) {
+        _onTabSelected(tabIndex);
+        return true;
+      }
+    }
+
+    if (alt && !ctrlOrMeta && event.logicalKey == LogicalKeyboardKey.slash) {
+      _showShortcutsDialog(context);
+      return true;
+    }
+
+    if (ctrlOrMeta &&
+        shift &&
+        !alt &&
+        event.logicalKey == LogicalKeyboardKey.keyP) {
+      _showCommandPalette(context);
+      return true;
+    }
+
+    return false;
   }
 
   void _showPairDialog(BuildContext context, WidgetRef ref) {
     showPairingQrDialog(context, ref);
   }
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final int selectedIndex = navigationShell.currentIndex;
-    final bool isEditingDashboard = ref.watch(dashboardEditModeProvider);
-    final session = ref.watch(cloverSessionProvider);
-    const List<NavDestinationConfig> activeDestinations = defaultNavDestinations;
+  void _showShortcutsDialog(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget row(String keys, String desc) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Text(
+              keys,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text(desc)),
+        ],
+      ),
+    );
 
-    ref.listen(
-      cloverSessionProvider.select((s) => s.pendingConfirmation),
-      (prev, next) {
-        if (next == null || prev?.id == next.id || !context.mounted) return;
-        showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            title: const Text("Warehouse Confirmation Required"),
-            content: Text("${next.summary}\n\nAction: ${next.action}\nTarget: ${next.target}"),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  ref
-                      .read(cloverSessionProvider.notifier)
-                      .respondToConfirmation(next.id, false);
-                },
-                child: const Text("Deny"),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  ref
-                      .read(cloverSessionProvider.notifier)
-                      .respondToConfirmation(next.id, true);
-                },
-                child: const Text("Approve"),
-              ),
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keyboard Shortcuts'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Configurator', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 6),
+              row('Ctrl/Cmd + 1–5', 'Switch Configurator tabs'),
+              row('Ctrl + Tab / Shift + Tab', 'Cycle Configurator tabs'),
+              row('Ctrl/Cmd + Shift + P', 'Open Command Palette'),
+              row('Ctrl/Cmd + ,', 'Open Settings'),
+              row('Esc', 'Back / Dismiss'),
+              row('Alt + /', 'Show Keyboard Shortcuts'),
+              const Divider(height: 20),
+              Text('Remote Control', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 6),
+              row('WASD / Arrows', 'Navigate Up / Down / Left / Right'),
+              row('E / Enter', 'Primary action'),
+              row('Q / \\', 'Secondary action'),
+              row('; / Backspace', 'Back'),
+              row('H / Tab', 'Home'),
+              row('F', 'Fullscreen active / primary display'),
             ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showCommandPalette(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return Dialog(
+          alignment: Alignment.topCenter,
+          insetPadding: const EdgeInsets.only(top: 64, left: 24, right: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const TextField(
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Type a command or search...',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Command palette actions coming soon.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final int selectedIndex = widget.navigationShell.currentIndex;
+    final bool isEditingDashboard = ref.watch(dashboardEditModeProvider);
+    final session = ref.watch(cloverSessionProvider);
+    const List<NavDestinationConfig> activeDestinations =
+        defaultNavDestinations;
+
+    ref.listen(cloverSessionProvider.select((s) => s.pendingConfirmation), (
+      prev,
+      next,
+    ) {
+      if (next == null || prev?.id == next.id || !context.mounted) return;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text("Warehouse Confirmation Required"),
+          content: Text(
+            "${next.summary}\n\nAction: ${next.action}\nTarget: ${next.target}",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                ref
+                    .read(cloverSessionProvider.notifier)
+                    .respondToConfirmation(next.id, false);
+              },
+              child: const Text("Deny"),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                ref
+                    .read(cloverSessionProvider.notifier)
+                    .respondToConfirmation(next.id, true);
+              },
+              child: const Text("Approve"),
+            ),
+          ],
+        ),
+      );
+    });
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -124,23 +298,14 @@ class ConfiguratorShell extends ConsumerWidget {
 
         return Scaffold(
           appBar: SpannerAppBar(
-            leading: BackButton(onPressed: () => context.go("/")),
+            automaticallyImplyLeading: false,
             title: const Text("Spanner"),
             actions: [
-              IconButton(
-                icon: Icon(
-                  session.apiKey != null ? Icons.verified_user : Icons.key_outlined,
-                ),
-                tooltip: session.apiKey != null
-                    ? "Paired (${session.authId})"
-                    : "Pair with Primary API Key",
-                onPressed: () => _showPairDialog(context, ref),
-              ),
-              if (selectedIndex == 0)
+              if (selectedIndex == 0 ||
+                  (selectedIndex == 4 &&
+                      ref.watch(remoteDashboardAvailableProvider)))
                 IconButton(
-                  icon: Icon(
-                    isEditingDashboard ? Icons.check : Icons.edit_outlined,
-                  ),
+                  icon: Icon(isEditingDashboard ? Icons.check : Icons.edit),
                   tooltip: isEditingDashboard
                       ? "Finish editing dashboard"
                       : "Edit dashboard layout",
@@ -148,10 +313,26 @@ class ConfiguratorShell extends ConsumerWidget {
                     ref.read(dashboardEditModeProvider.notifier).toggle();
                   },
                 ),
+              IconButton(
+                icon: const Icon(Icons.home),
+                tooltip: "Welcome Screen",
+                onPressed: () => context.go("/"),
+              ),
+              IconButton(
+                icon: Icon(
+                  session.apiKey != null
+                      ? Icons.verified_user
+                      : Icons.key_outlined,
+                ),
+                tooltip: session.apiKey != null
+                    ? "Paired (${session.authId})"
+                    : "Pair with Primary API Key",
+                onPressed: () => _showPairDialog(context, ref),
+              ),
               Container(
                 padding: const EdgeInsets.only(right: 6.0),
                 child: IconButton(
-                  icon: const Icon(Icons.settings_outlined),
+                  icon: const Icon(Icons.settings),
                   tooltip: "Settings",
                   onPressed: () {
                     context.push("/settings");
@@ -192,7 +373,7 @@ class ConfiguratorShell extends ConsumerWidget {
                 ),
               ],
 
-              Expanded(child: navigationShell),
+              Expanded(child: widget.navigationShell),
             ],
           ),
         );

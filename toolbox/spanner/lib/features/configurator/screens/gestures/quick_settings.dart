@@ -15,9 +15,59 @@ class GestureQuickSettings extends ConsumerStatefulWidget {
 
 class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
   String _search = '';
-  int _priority = 10;
   bool _repeat = false;
   bool _stackPulloutOpen = false;
+  String? _lastPlayedGestureId;
+  final Set<String> _pausedGestures = {};
+
+  void _beginGesture(String id, {int priority = 10}) {
+    setState(() {
+      _lastPlayedGestureId = id;
+      _pausedGestures.remove(id);
+    });
+    ref.read(cloverSessionProvider.notifier).sendGestureUpdate(
+          GestureUpdateCommand.begin(
+            name: id,
+            priority: priority,
+            repeat: _repeat,
+          ),
+        );
+  }
+
+  void _togglePauseResume(String id) {
+    final isPaused = _pausedGestures.contains(id);
+    setState(() {
+      if (isPaused) {
+        _pausedGestures.remove(id);
+      } else {
+        _pausedGestures.add(id);
+      }
+    });
+    ref.read(cloverSessionProvider.notifier).sendGestureUpdate(
+          isPaused
+              ? GestureUpdateCommand.resume(name: id)
+              : GestureUpdateCommand.pause(name: id),
+        );
+  }
+
+  void _endGesture(String id) {
+    setState(() => _pausedGestures.remove(id));
+    ref.read(cloverSessionProvider.notifier).sendGestureUpdate(
+          GestureUpdateCommand.end(name: id),
+        );
+  }
+
+  void _stopAllGestures(CloverSessionState session) {
+    final all = [
+      ...(session.activeGestures?.foreground ?? const <String>[]),
+      ...(session.activeGestures?.background ?? const <String>[]),
+    ];
+    setState(() => _pausedGestures.clear());
+    final notifier = ref.read(cloverSessionProvider.notifier);
+    for (final id in all) {
+      notifier.sendGestureUpdate(GestureUpdateCommand.end(name: id));
+    }
+  }
 
   Widget _buildActiveStackChips(
     CloverSessionState session, {
@@ -36,33 +86,122 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
       );
     }
 
-    final chips = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        ...activeFg.map(
-          (name) => Chip(
-            avatar: const Icon(Icons.play_arrow, size: 16),
-            label: Text('FG: $name'),
-            onDeleted: () => ref
-                .read(cloverSessionProvider.notifier)
-                .sendGestureUpdate(GestureUpdateCommand.end(name: name)),
+    final catalogById = <String, GestureCatalogItem>{
+      for (final g in session.gestures) g.id: g,
+    };
+    final entries = <({String id, bool isForeground, GestureCatalogItem? item})>[
+      for (final id in activeFg)
+        (id: id, isForeground: true, item: catalogById[id]),
+      for (final id in activeBg)
+        (id: id, isForeground: false, item: catalogById[id]),
+    ];
+
+    double maxDurationMs = 1.0;
+    for (final e in entries) {
+      final d = e.item?.durationMs ?? 0.0;
+      if (d > maxDurationMs) maxDurationMs = d;
+    }
+
+    final list = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: entries.map((entry) {
+        final item = entry.item;
+        final isPaused = _pausedGestures.contains(entry.id);
+        final durationMs = item?.durationMs ?? 0.0;
+        final relativeSpan = durationMs > 0
+            ? (durationMs / maxDurationMs).clamp(0.12, 1.0)
+            : 1.0;
+        final fractions = item?.keyframeFractions ?? const <double>[];
+        final label = (item != null && item.name.isNotEmpty)
+            ? item.name
+            : entry.id;
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: entry.isForeground
+                            ? theme.colorScheme.primaryContainer
+                            : theme.colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        entry.isForeground ? 'FG' : 'BG',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: theme.textTheme.labelLarge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (durationMs > 0)
+                      Text(
+                        '${durationMs.toStringAsFixed(0)} ms',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    IconButton(
+                      icon: Icon(
+                        isPaused ? Icons.play_arrow : Icons.pause,
+                        size: 18,
+                      ),
+                      tooltip: isPaused ? 'Resume' : 'Pause',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: session.connected
+                          ? () => _togglePauseResume(entry.id)
+                          : null,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.skip_next, size: 18),
+                      tooltip: 'Skip / End',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: session.connected
+                          ? () => _endGesture(entry.id)
+                          : null,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                _KeyframeTimelineBar(
+                  relativeSpan: relativeSpan,
+                  fractions: fractions,
+                  color: entry.isForeground
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.secondary,
+                ),
+              ],
+            ),
           ),
-        ),
-        ...activeBg.map(
-          (name) => Chip(
-            avatar: const Icon(Icons.layers, size: 16),
-            label: Text('BG: $name'),
-            onDeleted: () => ref
-                .read(cloverSessionProvider.notifier)
-                .sendGestureUpdate(GestureUpdateCommand.end(name: name)),
-          ),
-        ),
-      ],
+        );
+      }).toList(),
     );
 
-    if (!scrollable) return chips;
-    return SingleChildScrollView(child: chips);
+    if (!scrollable) return list;
+    return SingleChildScrollView(child: list);
   }
 
   Widget _buildPlaybackControlsCard(
@@ -70,9 +209,15 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
     required bool showMobileStackPullout,
   }) {
     final theme = Theme.of(context);
-    final activeCount =
-        (session.activeGestures?.foreground.length ?? 0) +
-        (session.activeGestures?.background.length ?? 0);
+    final activeFg = session.activeGestures?.foreground ?? const [];
+    final activeBg = session.activeGestures?.background ?? const [];
+    final activeCount = activeFg.length + activeBg.length;
+    final currentTargetId = activeFg.isNotEmpty
+        ? activeFg.first
+        : (activeBg.isNotEmpty ? activeBg.first : null);
+    final replayTargetId = currentTargetId ?? _lastPlayedGestureId;
+    final isCurrentPaused =
+        currentTargetId != null && _pausedGestures.contains(currentTargetId);
 
     return Card(
       elevation: 4,
@@ -113,7 +258,7 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
               if (_stackPulloutOpen) ...[
                 const SizedBox(height: 8),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 140),
+                  constraints: const BoxConstraints(maxHeight: 200),
                   child: _buildActiveStackChips(session, scrollable: true),
                 ),
               ],
@@ -132,6 +277,36 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                IconButton.filledTonal(
+                  icon: const Icon(Icons.replay),
+                  tooltip: replayTargetId != null
+                      ? 'Replay $replayTargetId'
+                      : 'Replay previous gesture',
+                  onPressed: session.connected && replayTargetId != null
+                      ? () => _beginGesture(replayTargetId)
+                      : null,
+                ),
+                IconButton.filledTonal(
+                  icon: Icon(isCurrentPaused ? Icons.play_arrow : Icons.pause),
+                  tooltip: isCurrentPaused ? 'Resume current' : 'Pause current',
+                  onPressed: session.connected && currentTargetId != null
+                      ? () => _togglePauseResume(currentTargetId)
+                      : null,
+                ),
+                IconButton.filledTonal(
+                  icon: const Icon(Icons.skip_next),
+                  tooltip: 'Skip current gesture',
+                  onPressed: session.connected && currentTargetId != null
+                      ? () => _endGesture(currentTargetId)
+                      : null,
+                ),
+                IconButton.filledTonal(
+                  icon: const Icon(Icons.stop),
+                  tooltip: 'Stop all gestures',
+                  onPressed: session.connected && activeCount > 0
+                      ? () => _stopAllGestures(session)
+                      : null,
+                ),
                 FilterChip(
                   selected: _repeat,
                   avatar: Icon(
@@ -141,16 +316,14 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
                   label: const Text('Repeat'),
                   onSelected: (v) => setState(() => _repeat = v),
                 ),
-                ...[1, 5, 10, 25, 50, 100].map(
-                  (p) => ChoiceChip(
-                    label: Text('P$p'),
-                    selected: _priority == p,
-                    onSelected: (selected) {
-                      if (selected) setState(() => _priority = p);
-                    },
-                  ),
-                ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Tap Begin for P10, or hold and slide to scrub P1–P100.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -226,17 +399,17 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
                                 ),
                                 const SizedBox(width: 8),
                                 IconButton(
-                                  icon: const Icon(Icons.pause),
-                                  tooltip: 'Pause',
+                                  icon: Icon(
+                                    _pausedGestures.contains(g.id)
+                                        ? Icons.play_arrow
+                                        : Icons.pause,
+                                  ),
+                                  tooltip: _pausedGestures.contains(g.id)
+                                      ? 'Resume'
+                                      : 'Pause',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: session.connected
-                                      ? () => ref
-                                          .read(cloverSessionProvider.notifier)
-                                          .sendGestureUpdate(
-                                            GestureUpdateCommand.pause(
-                                              name: g.id,
-                                            ),
-                                          )
+                                      ? () => _togglePauseResume(g.id)
                                       : null,
                                 ),
                                 IconButton(
@@ -244,32 +417,13 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
                                   tooltip: 'End',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: session.connected
-                                      ? () => ref
-                                          .read(cloverSessionProvider.notifier)
-                                          .sendGestureUpdate(
-                                            GestureUpdateCommand.end(
-                                              name: g.id,
-                                            ),
-                                          )
+                                      ? () => _endGesture(g.id)
                                       : null,
                                 ),
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  onPressed: session.connected
-                                      ? () => ref
-                                          .read(cloverSessionProvider.notifier)
-                                          .sendGestureUpdate(
-                                            GestureUpdateCommand.begin(
-                                              name: g.id,
-                                              priority: _priority,
-                                              repeat: _repeat,
-                                            ),
-                                          )
-                                      : null,
-                                  icon: const Icon(Icons.play_arrow, size: 18),
-                                  label: const Text('Begin'),
+                                _PriorityScrubBeginButton(
+                                  enabled: session.connected,
+                                  onBegin: (priority) =>
+                                      _beginGesture(g.id, priority: priority),
                                 ),
                               ],
                             ),
@@ -280,6 +434,14 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
+                            if (g.keyframeFractions.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              _KeyframeTimelineBar(
+                                relativeSpan: 1.0,
+                                fractions: g.keyframeFractions,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -368,6 +530,221 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
               const SizedBox(height: 10),
               _buildPlaybackControlsCard(session, showMobileStackPullout: true),
             ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Begin button that triggers at P10 on tap, or lets the user scrub P1–P100
+/// by pressing, holding, and sliding horizontally.
+class _PriorityScrubBeginButton extends StatefulWidget {
+  final bool enabled;
+  final void Function(int priority) onBegin;
+
+  const _PriorityScrubBeginButton({
+    required this.enabled,
+    required this.onBegin,
+  });
+
+  @override
+  State<_PriorityScrubBeginButton> createState() =>
+      _PriorityScrubBeginButtonState();
+}
+
+class _PriorityScrubBeginButtonState extends State<_PriorityScrubBeginButton> {
+  static const int _defaultPriority = 10;
+  static const int _scrubStartPriority = 50;
+  OverlayEntry? _overlayEntry;
+  int _scrubPriority = _scrubStartPriority;
+
+  void _removeOverlay() {
+    _overlayEntry?.remove();
+    _overlayEntry = null;
+  }
+
+  void _showOverlay() {
+    _removeOverlay();
+    final renderBox = context.findRenderObject() as RenderBox?;
+    final overlay = Overlay.maybeOf(context);
+    if (renderBox == null || overlay == null) return;
+
+    final offset = renderBox.localToGlobal(Offset.zero);
+    final size = renderBox.size;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    const pillWidth = 172.0;
+    final left = (offset.dx + size.width / 2 - pillWidth / 2)
+        .clamp(8.0, screenWidth - pillWidth - 8.0);
+    final top = (offset.dy - 64.0).clamp(8.0, double.infinity);
+
+    _overlayEntry = OverlayEntry(
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return Positioned(
+          left: left,
+          top: top,
+          width: pillWidth,
+          child: Material(
+            elevation: 6,
+            borderRadius: BorderRadius.circular(12),
+            color: theme.colorScheme.inverseSurface,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Priority: P$_scrubPriority',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: theme.colorScheme.onInverseSurface,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: _scrubPriority / 100.0,
+                      minHeight: 6,
+                      backgroundColor:
+                          theme.colorScheme.onInverseSurface.withValues(alpha: 0.2),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        theme.colorScheme.inversePrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_overlayEntry!);
+  }
+
+  @override
+  void dispose() {
+    _removeOverlay();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bgColor = widget.enabled
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurface.withValues(alpha: 0.12);
+    final fgColor = widget.enabled
+        ? theme.colorScheme.onPrimary
+        : theme.colorScheme.onSurface.withValues(alpha: 0.38);
+
+    return GestureDetector(
+      onTap: widget.enabled ? () => widget.onBegin(_defaultPriority) : null,
+      onLongPressStart: widget.enabled
+          ? (_) {
+              setState(() => _scrubPriority = _scrubStartPriority);
+              _showOverlay();
+            }
+          : null,
+      onLongPressMoveUpdate: widget.enabled
+          ? (details) {
+              final next =
+                  (_scrubStartPriority + (details.offsetFromOrigin.dx / 1.2).round())
+                      .clamp(1, 100);
+              if (next != _scrubPriority) {
+                _scrubPriority = next;
+                _overlayEntry?.markNeedsBuild();
+              }
+            }
+          : null,
+      onLongPressEnd: widget.enabled
+          ? (_) {
+              final chosen = _scrubPriority;
+              _removeOverlay();
+              widget.onBegin(chosen);
+            }
+          : null,
+      onLongPressCancel: _removeOverlay,
+      child: Material(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.play_arrow, size: 18, color: fgColor),
+              const SizedBox(width: 6),
+              Text(
+                'Begin',
+                style: theme.textTheme.labelLarge?.copyWith(color: fgColor),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plots a gesture's duration span and normalized keyframe positions (`0.0..1.0`)
+/// relative to the longest active gesture in the stack.
+class _KeyframeTimelineBar extends StatelessWidget {
+  final double relativeSpan;
+  final List<double> fractions;
+  final Color color;
+
+  const _KeyframeTimelineBar({
+    required this.relativeSpan,
+    required this.fractions,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final trackWidth = constraints.maxWidth * relativeSpan.clamp(0.1, 1.0);
+        return Container(
+          height: 14,
+          width: constraints.maxWidth,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: trackWidth,
+            height: 14,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                  ),
+                ),
+                for (final f in fractions)
+                  Positioned(
+                    left: (f.clamp(0.0, 1.0) * (trackWidth - 6)).clamp(0.0, trackWidth - 6),
+                    top: 3,
+                    child: Container(
+                      width: 6,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },

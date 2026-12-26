@@ -47,8 +47,9 @@ class ReposMasterDetailShell extends StatelessWidget {
 /// Displays and manages Warehouse repositories via `.../warehouse/config/repos`.
 class RepoList extends ConsumerStatefulWidget {
   final String? selectedRepoId;
+  final void Function(String repoId)? onSelectRepo;
 
-  const RepoList({super.key, this.selectedRepoId});
+  const RepoList({super.key, this.selectedRepoId, this.onSelectRepo});
 
   @override
   ConsumerState<RepoList> createState() => _RepoListState();
@@ -185,9 +186,15 @@ class _RepoListState extends ConsumerState<RepoList> {
                           isThreeLine: true,
                           onTap: session.instanceId == null
                               ? null
-                              : () => context.push(
-                                  '/configurator/${session.instanceId}/repos/${Uri.encodeComponent(repo.id)}',
-                                ),
+                              : () {
+                                  if (widget.onSelectRepo != null) {
+                                    widget.onSelectRepo!(repo.id);
+                                  } else {
+                                    context.push(
+                                      '/settings/repos/${Uri.encodeComponent(repo.id)}',
+                                    );
+                                  }
+                                },
                           trailing: IconButton(
                             icon: const Icon(Icons.delete_outline),
                             tooltip: 'Remove Repository',

@@ -294,48 +294,57 @@ class _ModuleDetailScreenState extends ConsumerState<ModuleDetailScreen> {
     final updates = _buildUpdates(mod, details, session);
     final errorCount = updates.where((u) => u.isError).length;
 
+    final isMobile = MediaQuery.sizeOf(context).width < 840;
+    final pinButton = FilledButton.tonal(
+      onPressed: () => _promptPin(context),
+      child: Text(mod.initialized ? 'Update PIN' : 'Adopt / Enter PIN'),
+    );
+    final refreshButton = IconButton(
+      icon: const Icon(Icons.refresh),
+      tooltip: 'Refresh modules',
+      onPressed: () =>
+          ref.read(cloverSessionProvider.notifier).refreshModules(),
+    );
+
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              if (MediaQuery.sizeOf(context).width < 840 && context.canPop()) ...[
-                IconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () => context.pop(),
-                  tooltip: 'Back',
-                ),
+          if (isMobile) ...[
+            Row(
+              children: [
+                if (context.canPop())
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () => context.pop(),
+                    tooltip: 'Back',
+                  ),
+                const Spacer(),
+                pinButton,
                 const SizedBox(width: 8),
+                refreshButton,
               ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      mod.customName ?? mod.moduleName,
-                      style: theme.textTheme.titleLarge,
-                    ),
-                    Text(
-                      '${mod.id} • ${mod.moduleType}',
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                  ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              mod.customName ?? mod.moduleName,
+              style: theme.textTheme.titleLarge,
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    mod.customName ?? mod.moduleName,
+                    style: theme.textTheme.titleLarge,
+                  ),
                 ),
-              ),
-              FilledButton.tonal(
-                onPressed: () => _promptPin(context),
-                child: Text(mod.initialized ? 'Update PIN' : 'Adopt / Enter PIN'),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                icon: const Icon(Icons.refresh),
-                onPressed: () =>
-                    ref.read(cloverSessionProvider.notifier).refreshModules(),
-              ),
-            ],
-          ),
+                pinButton,
+                const SizedBox(width: 8),
+                refreshButton,
+              ],
+            ),
           const SizedBox(height: 12),
           Card(
             child: ListTile(

@@ -8,8 +8,9 @@ import 'package:spanner/src/rust/frb_api.dart';
 /// status, contents summary, sync/delete actions, and a link to Repo Manager.
 class RepoDetailScreen extends ConsumerWidget {
   final String repoId;
+  final VoidCallback? onBack;
 
-  const RepoDetailScreen({super.key, required this.repoId});
+  const RepoDetailScreen({super.key, required this.repoId, this.onBack});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -28,7 +29,11 @@ class RepoDetailScreen extends ConsumerWidget {
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: () {
-                if (context.canPop()) context.pop();
+                if (onBack != null) {
+                  onBack!();
+                } else if (context.canPop()) {
+                  context.pop();
+                }
               },
               icon: const Icon(Icons.arrow_back),
               label: const Text('Back'),
@@ -51,12 +56,19 @@ class RepoDetailScreen extends ConsumerWidget {
       children: [
         Row(
           children: [
-            if (MediaQuery.sizeOf(context).width < 840 && context.canPop())
-              IconButton(
-                icon: const Icon(Icons.arrow_back),
-                tooltip: 'Back to repositories',
-                onPressed: () => context.pop(),
-              ),
+            IconButton(
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'Back to repositories',
+              onPressed: () {
+                if (onBack != null) {
+                  onBack!();
+                } else if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/settings/repos');
+                }
+              },
+            ),
             Icon(
               Icons.source_outlined,
               color: theme.colorScheme.primary,
@@ -220,7 +232,9 @@ class RepoDetailScreen extends ConsumerWidget {
     );
     if (confirmed == true) {
       await ref.read(cloverSessionProvider.notifier).removeRepo(repo.id);
-      if (context.mounted && context.canPop()) {
+      if (onBack != null) {
+        onBack!();
+      } else if (context.mounted && context.canPop()) {
         context.pop();
       }
     }

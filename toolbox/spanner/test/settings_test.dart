@@ -15,13 +15,26 @@ void main() {
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(
-          home: SettingsShell(child: SettingsCategories()),
+          home: SettingsShell(
+            child: SettingsMasterDetailShell(),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('Appearance'), findsOneWidget);
-    expect(find.text('Zenoh Connection'), findsOneWidget);
+    expect(find.text('Connection'), findsOneWidget);
+    expect(find.text('Repositories'), findsOneWidget);
+
+    await tester.tap(find.text('Appearance'));
+    await tester.pumpAndSettle();
+    expect(find.text('Theme Mode'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Theme Mode'), findsNothing);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Connection'), findsOneWidget);
   });
 }
