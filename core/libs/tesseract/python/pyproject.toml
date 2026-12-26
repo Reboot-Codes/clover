@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "clover-tesseract"
+version = "0.1.0"
+description = "Python SDK for C.L.O.V.E.R. applications built on core/libs/tesseract"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.maturin]
+module-name = "clover_tesseract._native"
+python-source = "."

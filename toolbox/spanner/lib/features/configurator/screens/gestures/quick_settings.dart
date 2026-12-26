@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
 /// Filterable gesture catalog with responsive Active Priority Stack and
@@ -331,6 +332,13 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
     );
   }
 
+  Future<void> _showSensorFusionDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const _SensorFusionResponsesDialog(),
+    );
+  }
+
   Widget _buildGestureListPane(
     CloverSessionState session,
     List<GestureCatalogItem> filtered,
@@ -343,6 +351,11 @@ class _GestureQuickSettingsState extends ConsumerState<GestureQuickSettings> {
           children: [
             Text('Gestures', style: theme.textTheme.titleLarge),
             const Spacer(),
+            IconButton(
+              icon: const Icon(Icons.sensors),
+              tooltip: 'SensorFusion Responses',
+              onPressed: session.connected ? _showSensorFusionDialog : null,
+            ),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh gestures',
@@ -748,6 +761,203 @@ class _KeyframeTimelineBar extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Dialog for inspecting, adding, editing, and removing SensorFusion responses.
+class _SensorFusionResponsesDialog extends StatefulWidget {
+  const _SensorFusionResponsesDialog();
+
+  @override
+  State<_SensorFusionResponsesDialog> createState() =>
+      _SensorFusionResponsesDialogState();
+}
+
+class _SensorFusionResponsesDialogState
+    extends State<_SensorFusionResponsesDialog> {
+  List<FrbSensorFusionResponse> _responses = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await frbListSensorFusionResponses();
+      if (!mounted) return;
+      setState(() {
+        _responses = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _editOrAdd([FrbSensorFusionResponse? existing]) async {
+    final idController = TextEditingController(text: existing?.id ?? '');
+    final jsonController = TextEditingController(
+      text: existing?.jsonValue ?? '{}',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          existing == null
+              ? 'Add SensorFusion Response'
+              : 'Edit ${existing.id}',
+        ),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: idController,
+                enabled: existing == null,
+                decoration: const InputDecoration(
+                  labelText: 'Response ID',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: jsonController,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'JSON Payload',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    final id = idController.text.trim();
+    final jsonValue = jsonController.text.trim();
+    idController.dispose();
+    jsonController.dispose();
+
+    if (saved != true || id.isEmpty) return;
+    try {
+      await frbUpsertSensorFusionResponse(id: id, jsonValue: jsonValue);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Failed to save response: $e');
+    }
+  }
+
+  Future<void> _remove(String id) async {
+    try {
+      await frbRemoveSensorFusionResponse(id: id);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Failed to remove response: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Expanded(child: Text('SensorFusion Responses')),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add response',
+            onPressed: () => _editOrAdd(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh',
+            onPressed: _load,
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 520,
+        height: 360,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  )
+                : _responses.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No SensorFusion responses configured.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: _responses.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, idx) {
+                          final item = _responses[idx];
+                          return ListTile(
+                            title: Text(item.id),
+                            subtitle: Text(
+                              item.jsonValue,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined),
+                                  tooltip: 'Edit',
+                                  onPressed: () => _editOrAdd(item),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  tooltip: 'Remove',
+                                  onPressed: () => _remove(item.id),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

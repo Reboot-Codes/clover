@@ -9012,10 +9012,14 @@ dependencies = [
 name = "tesseract"
 version = "0.1.0"
 dependencies = [
- "quote",
+ "carbon_fiber",
+ "polaris",
  "serde",
- "syn 2.0.118",
+ "serde_json",
+ "thiserror 2.0.18",
  "tokio",
+ "tracing",
+ "zenoh",
 ]
 
 [[package]]

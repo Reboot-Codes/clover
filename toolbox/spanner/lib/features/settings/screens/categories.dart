@@ -447,6 +447,64 @@ class _SettingsCategoryDetailScreenState
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.palette_outlined),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'System Theme Preset',
+                                    style: theme.textTheme.titleSmall,
+                                  ),
+                                  Text(
+                                    'Derived from core/themes/ Polaris palettes',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final preset in (ref
+                                    .watch(systemThemesProvider)
+                                    .value ??
+                                bundledSystemThemes))
+                              ChoiceChip(
+                                avatar: CircleAvatar(
+                                  backgroundColor: Color(preset.primaryArgb),
+                                  radius: 8,
+                                ),
+                                label: Text(preset.name),
+                                selected: settings.selectedThemeId == preset.id,
+                                onSelected: (_) {
+                                  notifier.updateSettings(
+                                    settings.copyWith(selectedThemeId: preset.id),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             );
 

@@ -211,28 +211,15 @@ pub async fn start_zenoh_log_publisher(
 pub async fn start_zenoh_log_publisher_for_port(
   port: u16,
   instance_id: String,
+  primary_api_key: Option<String>,
   cancellation_token: CancellationToken,
 ) {
-  let endpoint = format!("tcp/localhost:{port}");
-  let zenoh_config = match crate::utils::configure_zenoh(vec![
-    ("connect/endpoints", &format!("[\"{endpoint}\"]")),
-    ("mode", "\"client\""),
-    (
-      "timestamping/enabled",
-      r#"{ router: true, peer: true, client: true }"#,
-    ),
-  ]) {
-    Ok(cfg) => cfg,
-    Err(e) => {
-      tracing::warn!(
-        "Failed to build Zenoh config for log publisher: {e}. Falling back to default peer mode."
-      );
-      zenoh::Config::default()
-    }
-  };
-
   let open_future = async {
-    match crate::utils::open_zenoh_client(port, None).await {
+    let auth = primary_api_key
+      .as_deref()
+      .filter(|k| !k.is_empty())
+      .map(|k| ("primary", k));
+    match crate::utils::open_zenoh_client(port, auth).await {
       Ok(s) => Some(Arc::new(s)),
       Err(e) => {
         tracing::warn!("Failed to open Zenoh session for log publisher on {port}: {e}. Retrying in background peer mode...");
@@ -290,4 +277,86 @@ pub fn setup_logging(use_stdout: bool) -> SdkLoggerProvider {
   }
 
   provider
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::server::warehouse::auth::{sync_zenoh_auth_and_acl, ApiKeyRecord, AuthPatchState, AuthSubjectType};
+
+  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+  async fn test_zenoh_log_publisher_reaches_authenticated_subscriber_with_acl() {
+    let dir = std::env::temp_dir().join(format!("clover-log-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let instance_id = "test-inst";
+    let mut state = AuthPatchState::default();
+    state.keys.insert(
+      "primary".to_string(),
+      ApiKeyRecord {
+        id: "primary".to_string(),
+        key: "secret-primary".to_string(),
+        subject_type: AuthSubjectType::Configurator,
+        scopes: vec!["*".to_string()],
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        revoked: false,
+        node_id: None,
+        app_id: None,
+      },
+    );
+    sync_zenoh_auth_and_acl(&dir, None, &state, instance_id)
+      .await
+      .unwrap();
+
+    // Pick a free TCP port
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    let auth_json = std::fs::read_to_string(dir.join("zenoh-router-auth.json5")).unwrap();
+    let mut router_cfg = zenoh::Config::from_json5(&auth_json).unwrap();
+    router_cfg.insert_json5("mode", "\"router\"").unwrap();
+    router_cfg
+      .insert_json5("listen/endpoints", &format!("[\"tcp/127.0.0.1:{port}\"]"))
+      .unwrap();
+    router_cfg
+      .insert_json5("scouting/multicast/enabled", "false")
+      .unwrap();
+
+    let _router = zenoh::open(router_cfg).await.unwrap();
+
+    let client = crate::utils::open_zenoh_client(port, Some(("primary", "secret-primary")))
+      .await
+      .unwrap();
+    let sub = client.declare_subscriber(logs_topic(instance_id)).await.unwrap();
+
+    let token = CancellationToken::new();
+    let pub_handle = tokio::spawn(start_zenoh_log_publisher_for_port(
+      port,
+      instance_id.to_string(),
+      Some("secret-primary".to_string()),
+      token.clone(),
+    ));
+
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    broadcast_log(CloverLogRecord {
+      timestamp: "2026-12-26 11:20:00".to_string(),
+      level: "INFO".to_string(),
+      target: "clover_hub::test".to_string(),
+      message: "hello-log".to_string(),
+      file: None,
+      line: None,
+    });
+
+    let sample = tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv_async())
+      .await
+      .expect("timed out waiting for log record over authenticated Zenoh router")
+      .unwrap();
+    let text = sample.payload().try_to_string().unwrap();
+    assert!(text.contains("hello-log"), "unexpected payload: {text}");
+
+    token.cancel();
+    let _ = pub_handle.await;
+    let _ = std::fs::remove_dir_all(&dir);
+  }
 }

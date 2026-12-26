@@ -45,6 +45,8 @@ let
       gdk-pixbuf
       glib
       gtk3
+      libayatana-appindicator
+      libnotify
       harfbuzz
       librsvg
       libsoup_3

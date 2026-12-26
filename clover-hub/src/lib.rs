@@ -90,7 +90,7 @@ pub fn submissive_arg() -> Arg {
     .long("submissive")
     .required(false)
     .action(clap::ArgAction::SetTrue)
-    .help("Run in submissive node mode, fetching compiled config from @master Warehouse")
+    .help("Run in submissive node mode, fetching compiled config from the Dominant Warehouse")
 }
 
 pub fn master_endpoint_arg() -> Arg {

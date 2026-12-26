@@ -1,0 +1,16 @@
+{
+  "id": "recorp-mint",
+  "name": "ReCorp Mint",
+  "brightness": "dark",
+  "polaris": {
+    "background": [0, 0, 0, 255],
+    "surface": [16, 24, 32, 255],
+    "primary": [124, 207, 158, 255],
+    "text": [242, 246, 250, 255],
+    "muted_text": [158, 170, 184, 255],
+    "focus_border": [124, 207, 158, 255],
+    "danger": [255, 90, 95, 255],
+    "spacing": 4.0,
+    "font_size": 11.0
+  }
+}

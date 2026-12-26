@@ -193,21 +193,23 @@ pub async fn setup_listener(
                         let (pin, pre_configured) = {
                           let pin_key = format!("{}/modules/by-id/{module_id}/pin", ctx.store.evt_id());
                           let mut resolved_pin: Option<[u8; 6]> = None;
-                          if let Ok(replies) = ctx.session.get(&pin_key).await {
-                            if let Ok(reply) = replies.recv_async().await {
-                              if let Ok(sample) = reply.result() {
-                                let bytes = sample.payload().to_bytes();
-                                if bytes.len() == 6 {
-                                  let mut p = [0u8; 6];
-                                  p.copy_from_slice(&bytes);
-                                  resolved_pin = Some(p);
-                                } else if let Ok(s) = std::str::from_utf8(&bytes) {
-                                  if s.len() == 6 {
-                                    let mut p = [0u8; 6];
-                                    p.copy_from_slice(s.as_bytes());
-                                    resolved_pin = Some(p);
-                                  }
-                                }
+                          if let Ok(bytes) = crate::utils::ZenohQueryExt::query_bytes(
+                            ctx.session.as_ref(),
+                            &pin_key,
+                            None,
+                            None,
+                          )
+                          .await
+                          {
+                            if bytes.len() == 6 {
+                              let mut p = [0u8; 6];
+                              p.copy_from_slice(&bytes);
+                              resolved_pin = Some(p);
+                            } else if let Ok(s) = std::str::from_utf8(&bytes) {
+                              if s.len() == 6 {
+                                let mut p = [0u8; 6];
+                                p.copy_from_slice(s.as_bytes());
+                                resolved_pin = Some(p);
                               }
                             }
                           }

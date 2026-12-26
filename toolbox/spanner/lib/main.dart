@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:spanner/router.dart';
 import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/services/connection_persistence.dart';
 import 'package:spanner/src/rust/frb_generated.dart';
+import 'package:spanner/src/rust/models.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// Entrypoint for Spanner: initializes the CarbonSteel Rust bridge before launching the UI.
@@ -22,6 +24,7 @@ Future<void> main() async {
       await windowManager.show();
       await windowManager.focus();
     });
+    await ConnectionPersistenceService.instance.init();
   }
   await RustLib.init(
     externalLibrary: (Platform.isLinux || Platform.isAndroid)
@@ -70,7 +73,7 @@ class _MyAppState extends ConsumerState<MyApp> {
         !ctrlOrMeta &&
         !kb.isAltPressed) {
       final nav = router.routerDelegate.navigatorKey.currentState;
-      if (nav != null) {
+      if (nav != null && nav.canPop()) {
         nav.maybePop();
         return true;
       }
@@ -78,10 +81,24 @@ class _MyAppState extends ConsumerState<MyApp> {
     return false;
   }
 
-  ThemeData _generateTheme(bool isDark) {
+  ThemeData _generateTheme(FrbThemePreset preset, bool isDark) {
+    final brightness = isDark ? Brightness.dark : Brightness.light;
+    final baseScheme = ColorScheme.fromSeed(
+      seedColor: Color(preset.primaryArgb),
+      brightness: brightness,
+      error: Color(preset.dangerArgb),
+    );
+    final matchesPresetPolarity =
+        (isDark && preset.brightness == 'dark') ||
+        (!isDark && preset.brightness == 'light');
+    final scheme = matchesPresetPolarity
+        ? baseScheme.copyWith(surface: Color(preset.surfaceArgb))
+        : baseScheme;
     return ThemeData(
-      brightness: isDark ? Brightness.dark : Brightness.light,
-      colorSchemeSeed: const Color(0xFF7CCF9E),
+      brightness: brightness,
+      colorScheme: scheme,
+      scaffoldBackgroundColor:
+          matchesPresetPolarity ? Color(preset.backgroundArgb) : null,
       useMaterial3: true,
     );
   }
@@ -99,13 +116,67 @@ class _MyAppState extends ConsumerState<MyApp> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      cloverSessionProvider.select((s) => (s.connected, s.instanceId)),
+      (prev, next) {
+        if (prev?.$1 == next.$1 && prev?.$2 == next.$2) return;
+        ConnectionPersistenceService.instance.init(
+          onDisconnect: () =>
+              ref.read(cloverSessionProvider.notifier).disconnect(),
+        );
+        ConnectionPersistenceService.instance.updateConnectionState(
+          connected: next.$1,
+          instanceId: next.$2,
+        );
+      },
+    );
+    ref.listen(
+      cloverSessionProvider.select((s) => s.pendingConfirmation),
+      (prev, next) {
+        if (next == null || prev?.id == next.id) return;
+        ConnectionPersistenceService.instance.notifyMeshEvent(
+          title: 'CloverHub Confirmation Required',
+          body: '${next.action}: ${next.summary}',
+        );
+      },
+    );
+    ref.listen(
+      cloverSessionProvider.select((s) => s.pendingUnhandledUrl),
+      (prev, next) {
+        if (next == null || prev?.timestamp == next.timestamp) return;
+        ConnectionPersistenceService.instance.notifyMeshEvent(
+          title: 'Unhandled URL Request',
+          body: next.url,
+        );
+      },
+    );
+    ref.listen(
+      cloverSessionProvider.select((s) => s.alerts.firstOrNull),
+      (prev, next) {
+        if (next == null ||
+            (prev?.keyExpr == next.keyExpr &&
+                prev?.payloadJson == next.payloadJson)) {
+          return;
+        }
+        ConnectionPersistenceService.instance.notifyMeshEvent(
+          title: 'Component Alert: ${next.keyExpr}',
+          body: next.payloadJson,
+        );
+      },
+    );
+
     final settings = ref.watch(spannerSettingsProvider).value ??
         const SpannerSettings();
+    final themes = ref.watch(systemThemesProvider).value ?? bundledSystemThemes;
+    final activePreset = themes
+            .where((t) => t.id == settings.selectedThemeId)
+            .firstOrNull ??
+        bundledSystemThemes.first;
     return MaterialApp.router(
       routerConfig: router,
       title: 'Spanner',
-      theme: _generateTheme(false),
-      darkTheme: _generateTheme(true),
+      theme: _generateTheme(activePreset, false),
+      darkTheme: _generateTheme(activePreset, true),
       themeMode: _parseThemeMode(settings.themeMode),
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();

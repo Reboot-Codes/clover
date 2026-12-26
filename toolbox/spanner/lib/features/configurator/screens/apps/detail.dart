@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +6,7 @@ import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
 /// Detail view for an AppDaemon application: lifecycle controls, status,
-/// and permission / scoped-credential management.
+/// `load_on_startup`, and compiled permission stack management.
 class AppDetailScreen extends ConsumerStatefulWidget {
   final String appId;
 
@@ -18,62 +17,62 @@ class AppDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
-  static const List<String> _availableScopes = [
+  static const List<String> _standardScopes = [
     'modules:sense:*',
     'modules:command:*',
     'gestures:read:*',
     'gestures:write:*',
     'system_ui:*',
+    'sensor_fusion:*',
+    'appdaemon:*',
   ];
 
-  final Set<String> _selectedScopes = {
-    'modules:sense:*',
-    'gestures:read:*',
-  };
+  final Set<String> _grantedScopes = {};
+  bool _loadOnStartup = true;
+  String? _syncedAppId;
+  bool _savingPermissions = false;
+  CompiledPermissionStack? _lastCompiled;
 
-  bool _issuingKey = false;
-  ApiKeyRecord? _lastIssuedKey;
-
-  Future<void> _issueScopedKey(AppSummary app) async {
-    if (_selectedScopes.isEmpty) return;
-    setState(() => _issuingKey = true);
-    try {
-      final issued = await frbIssueApiKey(
-        subjectType: AuthSubjectType.application,
-        scopes: _selectedScopes.toList(),
-        appId: app.id,
+  void _syncFromApp(AppSummary app) {
+    if (_syncedAppId == app.id) return;
+    _syncedAppId = app.id;
+    _loadOnStartup = app.loadOnStartup;
+    _grantedScopes
+      ..clear()
+      ..addAll(
+        app.grantedScopes.isNotEmpty
+            ? app.grantedScopes
+            : app.requestedPermissions,
       );
-      if (!mounted) return;
-      setState(() {
-        _lastIssuedKey = issued;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to issue scoped API key: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _issuingKey = false);
-    }
   }
 
-  Future<void> _revokeKey(String keyId) async {
+  Future<void> _applyPermissions(AppSummary app, List<String> allScopes) async {
+    setState(() => _savingPermissions = true);
     try {
-      final ok = await frbRevokeApiKey(id: keyId);
+      final denied = allScopes.where((s) => !_grantedScopes.contains(s)).toList();
+      final compiled = await frbSetAppPermissions(
+        appId: app.id,
+        grantedScopes: _grantedScopes.toList(),
+        deniedScopes: denied,
+        loadOnStartup: _loadOnStartup,
+      );
+      await ref.read(cloverSessionProvider.notifier).refreshApps();
       if (!mounted) return;
-      if (ok && _lastIssuedKey?.id == keyId) {
-        setState(() => _lastIssuedKey = null);
-      }
+      setState(() => _lastCompiled = compiled);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ok ? 'Revoked key $keyId' : 'Failed to revoke key $keyId'),
+          content: Text(
+            'Compiled ${compiled.effectiveScopes.length} permission scope(s) for ${app.name}',
+          ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to revoke key $keyId: $e')),
+        SnackBar(content: Text('Failed to update permissions: $e')),
       );
+    } finally {
+      if (mounted) setState(() => _savingPermissions = false);
     }
   }
 
@@ -108,6 +107,14 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
         ),
       );
     }
+
+    _syncFromApp(app);
+
+    final allScopes = <String>{
+      ..._standardScopes,
+      ...app.requestedPermissions,
+      ...app.grantedScopes,
+    }.toList();
 
     final isWide = MediaQuery.sizeOf(context).width >= 840;
     final controls = Wrap(
@@ -189,14 +196,22 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
                 Row(
                   children: [
                     Icon(
-                      app.initialized
-                          ? Icons.check_circle
-                          : Icons.hourglass_empty,
-                      color: app.initialized ? Colors.green : Colors.orange,
+                      app.running
+                          ? Icons.play_circle
+                          : (app.initialized
+                              ? Icons.check_circle
+                              : Icons.hourglass_empty),
+                      color: app.running
+                          ? Colors.green
+                          : (app.initialized ? Colors.blueGrey : Colors.orange),
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      app.initialized ? 'Initialized' : 'Pending Initialization',
+                      app.running
+                          ? 'Running'
+                          : (app.initialized
+                              ? 'Initialized (Stopped)'
+                              : 'Pending Initialization'),
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -209,6 +224,18 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
                 Text(
                   'Version: ${app.version}',
                   style: theme.textTheme.bodyMedium,
+                ),
+                const Divider(height: 20),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Load on Startup'),
+                  subtitle: const Text(
+                    'Automatically initialize and start this application on boot',
+                  ),
+                  value: _loadOnStartup,
+                  onChanged: session.connected
+                      ? (v) => setState(() => _loadOnStartup = v)
+                      : null,
                 ),
               ],
             ),
@@ -226,7 +253,7 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
                     const Icon(Icons.security_outlined),
                     const SizedBox(width: 8),
                     Text(
-                      'Permissions & Scoped Access',
+                      'Permissions & Compiled Entitlements',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -235,7 +262,7 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Manage scoped Warehouse/Zenoh permissions granted to this application.',
+                  'Select permissions granted to this application. Saving compiles Warehouse ACLs and updates its mounted credentials.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -244,91 +271,56 @@ class _AppDetailScreenState extends ConsumerState<AppDetailScreen> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: _availableScopes.map((scope) {
-                    final selected = _selectedScopes.contains(scope);
+                  children: allScopes.map((scope) {
+                    final selected = _grantedScopes.contains(scope);
+                    final isRequested = app.requestedPermissions.contains(scope);
                     return FilterChip(
                       selected: selected,
-                      label: Text(scope),
-                      onSelected: (v) {
-                        setState(() {
-                          if (v) {
-                            _selectedScopes.add(scope);
-                          } else {
-                            _selectedScopes.remove(scope);
-                          }
-                        });
-                      },
+                      label: Text(isRequested ? '$scope (manifest)' : scope),
+                      onSelected: session.connected
+                          ? (v) {
+                              setState(() {
+                                if (v) {
+                                  _grantedScopes.add(scope);
+                                } else {
+                                  _grantedScopes.remove(scope);
+                                }
+                              });
+                            }
+                          : null,
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 12),
                 FilledButton.tonalIcon(
-                  onPressed:
-                      session.connected && !_issuingKey && _selectedScopes.isNotEmpty
-                          ? () => _issueScopedKey(app)
-                          : null,
-                  icon: _issuingKey
+                  onPressed: session.connected && !_savingPermissions
+                      ? () => _applyPermissions(app, allScopes)
+                      : null,
+                  icon: _savingPermissions
                       ? const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.vpn_key_outlined, size: 18),
-                  label: const Text('Issue Scoped Key'),
+                      : const Icon(Icons.save_outlined, size: 18),
+                  label: const Text('Apply & Compile Permissions'),
                 ),
-                if (_lastIssuedKey != null) ...[
+                if (_lastCompiled != null) ...[
                   const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Key ID: ${_lastIssuedKey!.id}',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.copy, size: 18),
-                              tooltip: 'Copy Key',
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: _lastIssuedKey!.key),
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('API key copied'),
-                                  ),
-                                );
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 18),
-                              tooltip: 'Revoke Key',
-                              onPressed: session.connected
-                                  ? () => _revokeKey(_lastIssuedKey!.id)
-                                  : null,
-                            ),
-                          ],
-                        ),
-                        SelectableText(
-                          _lastIssuedKey!.key,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                      ],
+                  Text(
+                    'Compiled Zenoh ACLs (${_lastCompiled!.zenohKeyExprs.length}):',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
+                  const SizedBox(height: 4),
+                  for (final expr in _lastCompiled!.zenohKeyExprs)
+                    Text(
+                      '• $expr',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                      ),
+                    ),
                 ],
               ],
             ),

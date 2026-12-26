@@ -55,6 +55,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_StreamSink_system_ui_focus_event_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<UnhandledUrlEvent>
+  dco_decode_StreamSink_unhandled_url_event_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -86,10 +90,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NodeRecord dco_decode_box_autoadd_node_record(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   CloverLogRecord dco_decode_clover_log_record(dynamic raw);
+
+  @protected
+  CompiledPermissionStack dco_decode_compiled_permission_stack(dynamic raw);
 
   @protected
   ComponentAlertEvent dco_decode_component_alert_event(dynamic raw);
@@ -139,6 +149,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrbRepoEntry dco_decode_frb_repo_entry(dynamic raw);
 
   @protected
+  FrbSensorFusionResponse dco_decode_frb_sensor_fusion_response(dynamic raw);
+
+  @protected
+  FrbThemePreset dco_decode_frb_theme_preset(dynamic raw);
+
+  @protected
   GestureCatalogItem dco_decode_gesture_catalog_item(dynamic raw);
 
   @protected
@@ -175,6 +191,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FrbRepoEntry> dco_decode_list_frb_repo_entry(dynamic raw);
 
   @protected
+  List<FrbSensorFusionResponse> dco_decode_list_frb_sensor_fusion_response(
+    dynamic raw,
+  );
+
+  @protected
+  List<FrbThemePreset> dco_decode_list_frb_theme_preset(dynamic raw);
+
+  @protected
   List<GestureCatalogItem> dco_decode_list_gesture_catalog_item(dynamic raw);
 
   @protected
@@ -202,6 +226,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<RepoAppCatalogEntry> dco_decode_list_repo_app_catalog_entry(dynamic raw);
+
+  @protected
   ModuleSummary dco_decode_module_summary(dynamic raw);
 
   @protected
@@ -220,10 +247,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
   (String, bool) dco_decode_record_string_bool(dynamic raw);
 
   @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
+  RepoAppCatalogEntry dco_decode_repo_app_catalog_entry(dynamic raw);
 
   @protected
   SystemUiAction dco_decode_system_ui_action(dynamic raw);
@@ -242,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int dco_decode_u_8(dynamic raw);
+
+  @protected
+  UnhandledUrlEvent dco_decode_unhandled_url_event(dynamic raw);
 
   @protected
   void dco_decode_unit(dynamic raw);
@@ -289,6 +325,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_StreamSink_system_ui_focus_event_Sse(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<UnhandledUrlEvent>
+  sse_decode_StreamSink_unhandled_url_event_Sse(SseDeserializer deserializer);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -320,10 +360,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  NodeRecord sse_decode_box_autoadd_node_record(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   CloverLogRecord sse_decode_clover_log_record(SseDeserializer deserializer);
+
+  @protected
+  CompiledPermissionStack sse_decode_compiled_permission_stack(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ComponentAlertEvent sse_decode_component_alert_event(
@@ -389,6 +437,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FrbRepoEntry sse_decode_frb_repo_entry(SseDeserializer deserializer);
 
   @protected
+  FrbSensorFusionResponse sse_decode_frb_sensor_fusion_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FrbThemePreset sse_decode_frb_theme_preset(SseDeserializer deserializer);
+
+  @protected
   GestureCatalogItem sse_decode_gesture_catalog_item(
     SseDeserializer deserializer,
   );
@@ -439,6 +495,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<FrbSensorFusionResponse> sse_decode_list_frb_sensor_fusion_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FrbThemePreset> sse_decode_list_frb_theme_preset(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<GestureCatalogItem> sse_decode_list_gesture_catalog_item(
     SseDeserializer deserializer,
   );
@@ -478,6 +544,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RepoAppCatalogEntry> sse_decode_list_repo_app_catalog_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ModuleSummary sse_decode_module_summary(SseDeserializer deserializer);
 
   @protected
@@ -496,10 +567,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
   (String, bool) sse_decode_record_string_bool(SseDeserializer deserializer);
 
   @protected
   (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RepoAppCatalogEntry sse_decode_repo_app_catalog_entry(
     SseDeserializer deserializer,
   );
 
@@ -522,6 +601,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
+
+  @protected
+  UnhandledUrlEvent sse_decode_unhandled_url_event(
+    SseDeserializer deserializer,
+  );
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
@@ -584,6 +668,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_unhandled_url_event_Sse(
+    RustStreamSink<UnhandledUrlEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -620,11 +710,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_node_record(
+    NodeRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_clover_log_record(
     CloverLogRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_compiled_permission_stack(
+    CompiledPermissionStack self,
     SseSerializer serializer,
   );
 
@@ -710,6 +812,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_frb_repo_entry(FrbRepoEntry self, SseSerializer serializer);
 
   @protected
+  void sse_encode_frb_sensor_fusion_response(
+    FrbSensorFusionResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_frb_theme_preset(
+    FrbThemePreset self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_gesture_catalog_item(
     GestureCatalogItem self,
     SseSerializer serializer,
@@ -776,6 +890,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_frb_sensor_fusion_response(
+    List<FrbSensorFusionResponse> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_frb_theme_preset(
+    List<FrbThemePreset> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_gesture_catalog_item(
     List<GestureCatalogItem> self,
     SseSerializer serializer,
@@ -830,6 +956,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_repo_app_catalog_entry(
+    List<RepoAppCatalogEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_module_summary(ModuleSummary self, SseSerializer serializer);
 
   @protected
@@ -848,6 +980,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_record_string_bool(
     (String, bool) self,
     SseSerializer serializer,
@@ -856,6 +991,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_string(
     (String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_repo_app_catalog_entry(
+    RepoAppCatalogEntry self,
     SseSerializer serializer,
   );
 
@@ -882,6 +1023,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_unhandled_url_event(
+    UnhandledUrlEvent self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);

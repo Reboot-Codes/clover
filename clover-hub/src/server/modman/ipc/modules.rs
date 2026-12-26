@@ -283,12 +283,15 @@ pub async fn modules_queryable(
                 let warehouse_key = format!(
                   "{warehouse_evt_id}/db/modman/modules/by-id/{module_id}/pin"
                 );
-                if let Ok(replies) = session.get(&warehouse_key).await {
-                  if let Ok(reply) = replies.recv_async().await {
-                    if let Ok(sample) = reply.result() {
-                      let _ = query.reply(&key_str, sample.payload().to_bytes().to_vec()).await;
-                    }
-                  }
+                if let Ok(bytes) = crate::utils::ZenohQueryExt::query_bytes(
+                  session.as_ref(),
+                  &warehouse_key,
+                  None,
+                  None,
+                )
+                .await
+                {
+                  let _ = query.reply(&key_str, bytes).await;
                 }
               }
             }

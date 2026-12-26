@@ -8,7 +8,7 @@ import 'models.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `client_slot`, `current_client`, `forward_broadcast`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Discovers CloverHub instances on the provided Zenoh endpoints (or local scouting if empty).
 Future<List<DiscoveredInstance>> frbDiscoverInstances({
@@ -233,6 +233,80 @@ Future<bool> frbRespondToConfirmation({
 Future<void> frbRestartService({required String service}) =>
     RustLib.instance.api.crateFrbApiFrbRestartService(service: service);
 
+/// Lists known applications indexed from synced Warehouse repositories.
+Future<List<RepoAppCatalogEntry>> frbListAppCatalog() =>
+    RustLib.instance.api.crateFrbApiFrbListAppCatalog();
+
+/// Installs an application from the Warehouse repo catalog into `patch-apps.json`.
+Future<RepoAppCatalogEntry> frbInstallApp({
+  required String appId,
+  String? repoId,
+  required bool loadOnStartup,
+}) => RustLib.instance.api.crateFrbApiFrbInstallApp(
+  appId: appId,
+  repoId: repoId,
+  loadOnStartup: loadOnStartup,
+);
+
+/// Compiles and updates an application's permission stack and `load_on_startup` setting.
+Future<CompiledPermissionStack> frbSetAppPermissions({
+  required String appId,
+  List<String>? grantedScopes,
+  required List<String> deniedScopes,
+  bool? loadOnStartup,
+}) => RustLib.instance.api.crateFrbApiFrbSetAppPermissions(
+  appId: appId,
+  grantedScopes: grantedScopes,
+  deniedScopes: deniedScopes,
+  loadOnStartup: loadOnStartup,
+);
+
+/// Registers or updates a host node in Warehouse (`patch-nodes.json`).
+Future<List<NodeRecord>> frbUpsertNode({required NodeRecord node}) =>
+    RustLib.instance.api.crateFrbApiFrbUpsertNode(node: node);
+
+/// Requests a CloverHub host/service restart for `node_id` (e.g. `@master`).
+Future<bool> frbRestartNode({required String nodeId}) =>
+    RustLib.instance.api.crateFrbApiFrbRestartNode(nodeId: nodeId);
+
+/// Sets a custom pretty name on an adopted module in Warehouse (`patch-modules.json`).
+Future<void> frbRenameModule({
+  required String moduleId,
+  required String customName,
+}) => RustLib.instance.api.crateFrbApiFrbRenameModule(
+  moduleId: moduleId,
+  customName: customName,
+);
+
+/// Removes an adopted module from Warehouse (`patch-modules.json`).
+Future<void> frbRemoveModule({required String moduleId}) =>
+    RustLib.instance.api.crateFrbApiFrbRemoveModule(moduleId: moduleId);
+
+/// Lists SensorFusion response entries from Warehouse (`patch-sensor_fusion.json`).
+Future<List<FrbSensorFusionResponse>> frbListSensorFusionResponses() =>
+    RustLib.instance.api.crateFrbApiFrbListSensorFusionResponses();
+
+/// Upserts a SensorFusion response entry in Warehouse (`patch-sensor_fusion.json`).
+Future<void> frbUpsertSensorFusionResponse({
+  required String id,
+  required String jsonValue,
+}) => RustLib.instance.api.crateFrbApiFrbUpsertSensorFusionResponse(
+  id: id,
+  jsonValue: jsonValue,
+);
+
+/// Removes a SensorFusion response entry from Warehouse (`patch-sensor_fusion.json`).
+Future<void> frbRemoveSensorFusionResponse({required String id}) =>
+    RustLib.instance.api.crateFrbApiFrbRemoveSensorFusionResponse(id: id);
+
+/// Lists SystemUI & Spanner theme presets from Warehouse (`core/themes/`).
+Future<List<FrbThemePreset>> frbListThemes() =>
+    RustLib.instance.api.crateFrbApiFrbListThemes();
+
+/// Streams unhandled `open-url` events from AppDaemon into Dart via `StreamSink`.
+Stream<UnhandledUrlEvent> frbSubscribeUnhandledUrls() =>
+    RustLib.instance.api.crateFrbApiFrbSubscribeUnhandledUrls();
+
 /// FRB-serializable active gesture stacks and JSON-encoded state map.
 class FrbActiveGesturesState {
   final List<String> foreground;
@@ -352,4 +426,23 @@ class FrbRepoEntry {
           name == other.name &&
           src == other.src &&
           branch == other.branch;
+}
+
+/// FFI-friendly SensorFusion response configuration entry.
+class FrbSensorFusionResponse {
+  final String id;
+  final String jsonValue;
+
+  const FrbSensorFusionResponse({required this.id, required this.jsonValue});
+
+  @override
+  int get hashCode => id.hashCode ^ jsonValue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FrbSensorFusionResponse &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          jsonValue == other.jsonValue;
 }

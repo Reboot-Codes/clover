@@ -1,0 +1,25 @@
+{
+  "id": "com.reboot-codes.clover.hello-world",
+  "name": "Hello World",
+  "version": "1.0.0",
+  "description": "Minimal TypeScript Tesseract + Polaris Hello World application.",
+  "requested_permissions": [
+    "polaris:ui"
+  ],
+  "load_on_startup": false,
+  "activities": [
+    {
+      "id": "primary",
+      "name": "Hello World",
+      "kind": "polaris"
+    }
+  ],
+  "containers": {
+    "main": {
+      "interface": true,
+      "build": {
+        "url": "@here/Dockerfile"
+      }
+    }
+  }
+}

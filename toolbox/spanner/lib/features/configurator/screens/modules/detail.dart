@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:spanner/features/configurator/components/component_emulator.dart';
 import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
 /// Dedicated detail screen for a single module showing status, a **Simulate**
@@ -248,6 +249,77 @@ class _ModuleDetailScreenState extends ConsumerState<ModuleDetailScreen> {
     );
   }
 
+  Future<void> _renameModule(ModuleSummary mod) async {
+    final ctrl = TextEditingController(text: mod.customName ?? mod.moduleName);
+    final nextName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Module'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Custom Pretty Name',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (nextName == null || nextName.isEmpty) return;
+    try {
+      await frbRenameModule(moduleId: mod.id, customName: nextName);
+      await ref.read(cloverSessionProvider.notifier).refreshModules();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to rename module: $e')),
+      );
+    }
+  }
+
+  Future<void> _removeModule(ModuleSummary mod) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove Module?'),
+        content: Text(
+          'Remove "${mod.customName ?? mod.moduleName}" (${mod.id}) from Warehouse configuration?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await frbRemoveModule(moduleId: mod.id);
+      await ref.read(cloverSessionProvider.notifier).refreshModules();
+      if (mounted && context.canPop()) context.pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to remove module: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(cloverSessionProvider);
@@ -321,6 +393,16 @@ class _ModuleDetailScreenState extends ConsumerState<ModuleDetailScreen> {
                     tooltip: 'Back',
                   ),
                 const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  tooltip: 'Rename Module',
+                  onPressed: session.connected ? () => _renameModule(mod) : null,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'Remove Module',
+                  onPressed: session.connected ? () => _removeModule(mod) : null,
+                ),
                 pinButton,
                 const SizedBox(width: 8),
                 refreshButton,
@@ -339,6 +421,16 @@ class _ModuleDetailScreenState extends ConsumerState<ModuleDetailScreen> {
                     mod.customName ?? mod.moduleName,
                     style: theme.textTheme.titleLarge,
                   ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  tooltip: 'Rename Module',
+                  onPressed: session.connected ? () => _renameModule(mod) : null,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  tooltip: 'Remove Module',
+                  onPressed: session.connected ? () => _removeModule(mod) : null,
                 ),
                 pinButton,
                 const SizedBox(width: 8),

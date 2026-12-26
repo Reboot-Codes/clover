@@ -244,7 +244,9 @@ pub enum GestureUpdateCommand {
 /// Live gesture status event emitted on `.../modman/gestures/status`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GestureStatusEvent {
+  #[serde(default)]
   pub gesture_id: String,
+  #[serde(default)]
   pub status: String,
   #[serde(default)]
   pub foreground: Vec<String>,
@@ -259,6 +261,40 @@ pub struct AppSummary {
   pub version: String,
   pub name: String,
   pub initialized: bool,
+  #[serde(default)]
+  pub running: bool,
+  #[serde(default = "default_true")]
+  pub load_on_startup: bool,
+  #[serde(default)]
+  pub requested_permissions: Vec<String>,
+  #[serde(default)]
+  pub granted_scopes: Vec<String>,
+}
+
+fn default_true() -> bool {
+  true
+}
+
+/// Application entry discovered in a synced Warehouse repository catalog.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoAppCatalogEntry {
+  pub id: String,
+  pub name: String,
+  pub version: String,
+  #[serde(default)]
+  pub description: Option<String>,
+  pub repo_id: String,
+  pub manifest_path: String,
+  #[serde(default)]
+  pub requested_permissions: Vec<String>,
+}
+
+/// Compiled permission stack returned by Warehouse (`.../warehouse/config/apps/permissions`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledPermissionStack {
+  pub effective_scopes: Vec<String>,
+  pub denied_scopes: Vec<String>,
+  pub zenoh_key_exprs: Vec<String>,
 }
 
 /// Lifecycle command for AppDaemon applications.
@@ -361,6 +397,74 @@ pub struct ConfirmationResponse {
   pub responder: Option<String>,
 }
 
+/// Polaris theme color & layout tokens loaded from `core/themes/*.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolarisThemeTokens {
+  pub background: [u8; 4],
+  pub surface: [u8; 4],
+  pub primary: [u8; 4],
+  pub text: [u8; 4],
+  pub muted_text: [u8; 4],
+  pub focus_border: [u8; 4],
+  pub danger: [u8; 4],
+  pub spacing: f32,
+  pub font_size: f32,
+}
+
+/// Theme preset returned by Warehouse `.../warehouse/config/themes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemThemePreset {
+  pub id: String,
+  pub name: String,
+  pub brightness: String,
+  pub polaris: PolarisThemeTokens,
+}
+
+fn rgba_to_argb(c: [u8; 4]) -> u32 {
+  ((c[3] as u32) << 24) | ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32)
+}
+
+/// FRB-friendly theme preset with 32-bit ARGB color integers for Flutter `Color(...)`.
+#[derive(Debug, Clone)]
+pub struct FrbThemePreset {
+  pub id: String,
+  pub name: String,
+  pub brightness: String,
+  pub background_argb: u32,
+  pub surface_argb: u32,
+  pub primary_argb: u32,
+  pub text_argb: u32,
+  pub muted_text_argb: u32,
+  pub focus_border_argb: u32,
+  pub danger_argb: u32,
+}
+
+/// Unhandled `open-url` event emitted by AppDaemon when no app handler is registered.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnhandledUrlEvent {
+  pub url: String,
+  #[serde(default)]
+  pub source_app_id: Option<String>,
+  pub timestamp: String,
+}
+
+impl From<SystemThemePreset> for FrbThemePreset {
+  fn from(p: SystemThemePreset) -> Self {
+    Self {
+      id: p.id,
+      name: p.name,
+      brightness: p.brightness,
+      background_argb: rgba_to_argb(p.polaris.background),
+      surface_argb: rgba_to_argb(p.polaris.surface),
+      primary_argb: rgba_to_argb(p.polaris.primary),
+      text_argb: rgba_to_argb(p.polaris.text),
+      muted_text_argb: rgba_to_argb(p.polaris.muted_text),
+      focus_border_argb: rgba_to_argb(p.polaris.focus_border),
+      danger_argb: rgba_to_argb(p.polaris.danger),
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -390,5 +494,14 @@ mod tests {
         volume_percent: 80
       }
     ));
+  }
+
+  #[test]
+  fn test_gesture_status_event_deserializes_stack_only_payload() {
+    let payload = r#"{"foreground":["blink"],"background":["idle"]}"#;
+    let evt: GestureStatusEvent =
+      serde_json::from_str(payload).expect("should deserialize stack-only gesture status");
+    assert_eq!(evt.foreground, vec!["blink".to_string()]);
+    assert_eq!(evt.background, vec!["idle".to_string()]);
   }
 }

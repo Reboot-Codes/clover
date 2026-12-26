@@ -1,0 +1,16 @@
+{
+  "id": "cobalt-hud",
+  "name": "Cobalt HUD",
+  "brightness": "dark",
+  "polaris": {
+    "background": [4, 8, 16, 255],
+    "surface": [14, 24, 42, 255],
+    "primary": [90, 169, 255, 255],
+    "text": [238, 245, 255, 255],
+    "muted_text": [148, 168, 196, 255],
+    "focus_border": [90, 169, 255, 255],
+    "danger": [255, 92, 108, 255],
+    "spacing": 4.0,
+    "font_size": 11.0
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "light-lab",
+  "name": "Light Lab",
+  "brightness": "light",
+  "polaris": {
+    "background": [244, 248, 246, 255],
+    "surface": [255, 255, 255, 255],
+    "primary": [45, 139, 95, 255],
+    "text": [18, 28, 24, 255],
+    "muted_text": [92, 110, 102, 255],
+    "focus_border": [45, 139, 95, 255],
+    "danger": [211, 47, 47, 255],
+    "spacing": 4.0,
+    "font_size": 11.0
+  }
+}

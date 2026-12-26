@@ -1,0 +1,17 @@
+{
+  "name": "@clover/tesseract",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for C.L.O.V.E.R. applications built on core/libs/tesseract",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build:native": "cargo build --release && cp target/release/libtesseract_ts.so tesseract_ts.node",
+    "build:ts": "tsc",
+    "build": "npm run build:native && npm run build:ts",
+    "test": "bun test test/sdk.test.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

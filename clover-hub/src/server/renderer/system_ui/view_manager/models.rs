@@ -336,3 +336,57 @@ pub struct AppInputEvent {
   pub app_id: String,
   pub input: SystemUiInputEvent,
 }
+
+/// FIFO queue and focus-restoration state for pending Warehouse confirmation modals.
+#[derive(Resource, Debug, Default)]
+pub struct ConfirmationQueueState {
+  pub pending: std::collections::VecDeque<crate::server::warehouse::auth::ConfirmationRequest>,
+  /// Selected modal action: `false` = Deny (default), `true` = Approve.
+  pub selected_approve: bool,
+  /// Prior `FocusState::focused` value saved when the first confirmation arrives.
+  pub saved_focus: Option<bool>,
+}
+
+impl ConfirmationQueueState {
+  /// Enqueues a confirmation request (ignoring duplicate IDs) and auto-focuses SystemUI.
+  pub fn push(
+    &mut self,
+    req: crate::server::warehouse::auth::ConfirmationRequest,
+    focus: &mut FocusState,
+  ) {
+    if self.pending.iter().any(|existing| existing.id == req.id) {
+      return;
+    }
+    if self.pending.is_empty() {
+      self.saved_focus = Some(focus.focused);
+      self.selected_approve = false;
+    }
+    self.pending.push_back(req);
+    focus.focused = true;
+  }
+
+  /// Returns the currently displayed confirmation request, if any.
+  pub fn current(&self) -> Option<&crate::server::warehouse::auth::ConfirmationRequest> {
+    self.pending.front()
+  }
+
+  /// Resolves the front confirmation request and restores focus once the queue empties.
+  pub fn resolve_current(
+    &mut self,
+    approved: bool,
+    focus: &mut FocusState,
+  ) -> Option<crate::server::warehouse::auth::ConfirmationResponse> {
+    let req = self.pending.pop_front()?;
+    self.selected_approve = false;
+    if self.pending.is_empty() {
+      if let Some(prev) = self.saved_focus.take() {
+        focus.focused = prev;
+      }
+    }
+    Some(crate::server::warehouse::auth::ConfirmationResponse {
+      id: req.id,
+      approved,
+      responder: Some("system-ui".to_string()),
+    })
+  }
+}

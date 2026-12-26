@@ -19,6 +19,7 @@ use super::models::{
   PluginRegistry,
   SystemUiFonts,
 };
+use super::stream::{PolarisStreamRegistry, StreamView};
 
 /// Retained [`polaris::PolarisSurface`] trees keyed by `app_id` or `plugin_id`.
 #[derive(Resource, Default, Debug)]
@@ -128,6 +129,12 @@ fn to_polaris_nav(action: SystemUiAction) -> Option<polaris::PolarisNavAction> {
   }
 }
 
+struct StreamSpawnCtx<'a> {
+  ipc: &'a SystemUIIPC,
+  streams: &'a mut PolarisStreamRegistry,
+  images: &'a mut Assets<Image>,
+}
+
 fn spawn_polaris_node(
   parent: &mut ChildSpawnerCommands,
   node: &dyn polaris::PolarisNode,
@@ -135,6 +142,7 @@ fn spawn_polaris_node(
   theme: &polaris::PolarisTheme,
   font: &Handle<Font>,
   font_smoothing: bevy::text::FontSmoothing,
+  stream_ctx: &mut StreamSpawnCtx<'_>,
 ) {
   let is_focused = focused_id == Some(node.id());
   let make_text_font = |size: f32| TextFont {
@@ -178,7 +186,7 @@ fn spawn_polaris_node(
         })
         .with_children(|col| {
           for child in children {
-            spawn_polaris_node(col, child, focused_id, theme, font, font_smoothing);
+            spawn_polaris_node(col, child, focused_id, theme, font, font_smoothing, stream_ctx);
           }
         });
     }
@@ -198,7 +206,7 @@ fn spawn_polaris_node(
         })
         .with_children(|row| {
           for child in children {
-            spawn_polaris_node(row, child, focused_id, theme, font, font_smoothing);
+            spawn_polaris_node(row, child, focused_id, theme, font, font_smoothing, stream_ctx);
           }
         });
     }
@@ -210,7 +218,7 @@ fn spawn_polaris_node(
           ..default()
         })
         .with_children(|pad| {
-          spawn_polaris_node(pad, child.as_ref(), focused_id, theme, font, font_smoothing);
+          spawn_polaris_node(pad, child.as_ref(), focused_id, theme, font, font_smoothing, stream_ctx);
         });
     }
     polaris::PolarisWidget::Stack { children, .. } => {
@@ -222,7 +230,7 @@ fn spawn_polaris_node(
         })
         .with_children(|stack| {
           for child in children {
-            spawn_polaris_node(stack, child, focused_id, theme, font, font_smoothing);
+            spawn_polaris_node(stack, child, focused_id, theme, font, font_smoothing, stream_ctx);
           }
         });
     }
@@ -235,7 +243,7 @@ fn spawn_polaris_node(
           ..default()
         })
         .with_children(|scroll| {
-          spawn_polaris_node(scroll, child.as_ref(), focused_id, theme, font, font_smoothing);
+          spawn_polaris_node(scroll, child.as_ref(), focused_id, theme, font, font_smoothing, stream_ctx);
         });
     }
     polaris::PolarisWidget::Spacer { flex, .. } => {
@@ -380,10 +388,21 @@ fn spawn_polaris_node(
       ));
     }
     polaris::PolarisWidget::StreamView { stream_id, .. } => {
+      let handle = stream_ctx.streams.ensure_stream(
+        stream_id,
+        stream_ctx.ipc,
+        stream_ctx.images,
+      );
       parent.spawn((
-        Text::new(format!("[stream:{stream_id}]")),
-        make_text_font(theme.font_size),
-        TextColor(to_color(theme.muted_text)),
+        Node {
+          width: Val::Percent(100.0),
+          height: Val::Percent(100.0),
+          ..default()
+        },
+        ImageNode::new(handle),
+        StreamView {
+          stream_id: stream_id.clone(),
+        },
       ));
     }
   }
@@ -398,6 +417,8 @@ pub fn reconcile_polaris_surfaces(
   fonts: Option<Res<SystemUiFonts>>,
   mut registry: ResMut<PluginRegistry>,
   mut surfaces: ResMut<PolarisSurfaces>,
+  mut streams: ResMut<PolarisStreamRegistry>,
+  mut images: ResMut<Assets<Image>>,
   cameras: Query<(Entity, &DisplayCamera, &ContentViewport)>,
   existing_hosts: Query<Entity, With<PolarisViewportHost>>,
 ) {
@@ -476,6 +497,11 @@ pub fn reconcile_polaris_surfaces(
           .as_ref()
           .map(|f| f.text_style_for_viewport(viewport))
           .unwrap_or((Handle::default(), bevy::text::FontSmoothing::None));
+        let mut stream_ctx = StreamSpawnCtx {
+          ipc: &ipc,
+          streams: &mut streams,
+          images: &mut images,
+        };
         spawn_polaris_node(
           host,
           surface.root.as_ref(),
@@ -483,6 +509,7 @@ pub fn reconcile_polaris_surfaces(
           &surface.theme,
           &font_handle,
           font_smoothing,
+          &mut stream_ctx,
         );
       });
   }

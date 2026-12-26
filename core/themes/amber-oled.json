@@ -1,0 +1,16 @@
+{
+  "id": "amber-oled",
+  "name": "Amber OLED",
+  "brightness": "dark",
+  "polaris": {
+    "background": [0, 0, 0, 255],
+    "surface": [24, 18, 10, 255],
+    "primary": [255, 179, 71, 255],
+    "text": [252, 245, 232, 255],
+    "muted_text": [186, 166, 138, 255],
+    "focus_border": [255, 179, 71, 255],
+    "danger": [255, 84, 84, 255],
+    "spacing": 4.0,
+    "font_size": 11.0
+  }
+}

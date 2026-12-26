@@ -356,6 +356,8 @@ pub async fn gesture_queryable(
                       let fg = store_arc.foreground_gesture_priority.lock().await.clone();
                       let bg = store_arc.background_gesture_priority.lock().await.clone();
                       let status_json = serde_json::json!({
+                        "gesture_id": gesture_id,
+                        "status": "updated",
                         "foreground": fg,
                         "background": bg,
                       });

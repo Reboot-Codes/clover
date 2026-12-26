@@ -27,6 +27,7 @@ pub mod ipc;
 pub mod models;
 pub mod repos;
 pub mod storage;
+pub mod themes;
 pub mod zenoh_router;
 
 use auth::{

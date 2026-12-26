@@ -2,27 +2,38 @@
 //!
 //! Exposes Warehouse configuration, repository, module, node, sensor-fusion,
 //! authentication/ACL, and confirmation endpoints over Zenoh with server-side
-//! `@self` / `@master` alias resolution.
+//! `@self` instance-alias resolution.
 //!
 //! ## Zenoh Endpoints
 //!
 //! ### Queryables
-//! - `com/reboot-codes/clover/hub/{instance_id | @self | @master}/warehouse/config`
-//! - `.../warehouse/config/repos`
-//! - `.../warehouse/config/modules`
-//! - `.../warehouse/config/apps`
-//! - `.../warehouse/config/nodes`
-//! - `.../warehouse/config/sensor_fusion/responses`
-//! - `.../warehouse/auth/keys/list`
-//! - `.../warehouse/auth/keys/issue`
-//! - `.../warehouse/auth/keys/revoke`
-//! - `.../warehouse/auth/pair`
-//! - `.../warehouse/confirmations/respond`
+//! - `com/reboot-codes/clover/hub/{instance_id | @self}/warehouse/config` -> [`ApiResponse<Config>`]
+//! - `.../warehouse/config/repos` -> [`ApiResponse<Vec<RepoSpec>>`]
+//! - `.../warehouse/config/modules` -> [`ApiResponse<HashMap<String, serde_json::Value>>`]
+//! - `.../warehouse/config/apps` -> [`ApiResponse<HashMap<String, serde_json::Value>>`]
+//! - `.../warehouse/config/apps/catalog`: Request [`CatalogQueryRequest`] -> [`ApiResponse<Vec<RepoAppCatalogEntry>>`]
+//! - `.../warehouse/config/apps/install`: Request [`InstallAppRequest`] -> [`ApiResponse<RepoAppCatalogEntry>`]
+//! - `.../warehouse/config/apps/permissions`: Request [`AppPermissionsRequest`] -> [`ApiResponse<CompiledPermissionStack>`]
+//! - `.../warehouse/config/nodes` -> [`ApiResponse<HashMap<String, NodeRecord>>`]
+//! - `.../warehouse/config/node/{node_id | @master | @self}/restart` -> [`ApiResponse<bool>`]
+//! - `.../warehouse/config/themes` -> [`ApiResponse<Vec<crate::server::warehouse::themes::SystemThemePreset>>`]
+//! - `.../warehouse/config/sensor_fusion/responses` -> [`ApiResponse<HashMap<String, serde_json::Value>>`]
+//! - `.../warehouse/auth/keys/list` -> [`ApiResponse<Vec<ApiKeyRecord>>`]
+//! - `.../warehouse/auth/keys/issue`: Request [`IssueApiKeyRequest`] -> [`ApiResponse<ApiKeyRecord>`]
+//! - `.../warehouse/auth/keys/revoke`: Request [`RevokeApiKeyRequest`] -> [`ApiResponse<bool>`]
+//! - `.../warehouse/auth/pair` -> [`ApiResponse<ApiKeyRecord>`]
+//! - `.../warehouse/confirmations/respond`: Request [`ConfirmationResponse`] -> [`ApiResponse<bool>`]
 //!
 //! ### Publishers
-//! - `.../warehouse/confirmations/request`
+//! - `.../warehouse/confirmations/request`: Emits [`ConfirmationRequest`]
 
+use crate::server::appd::models::{
+  AppActivitySpec,
+  AppManifest,
+  RepoAppCatalogEntry,
+};
 use crate::server::warehouse::auth::{
+  compile_app_permission_stack,
   has_permission,
   save_auth_state,
   save_nodes_state,
@@ -100,7 +111,45 @@ pub struct NodeConfigRequest {
   pub node_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// Request payload for `.../warehouse/config/apps/catalog`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CatalogQueryRequest {
+  #[serde(default)]
+  pub api_key: Option<String>,
+}
+
+/// Request payload for `.../warehouse/config/apps/install`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallAppRequest {
+  #[serde(default)]
+  pub api_key: Option<String>,
+  pub app_id: String,
+  #[serde(default)]
+  pub repo_id: Option<String>,
+  #[serde(default = "default_true_bool")]
+  pub load_on_startup: bool,
+}
+
+fn default_true_bool() -> bool {
+  true
+}
+
+/// Request payload for `.../warehouse/config/apps/permissions`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppPermissionsRequest {
+  #[serde(default)]
+  pub api_key: Option<String>,
+  pub app_id: String,
+  #[serde(default)]
+  pub granted_scopes: Option<Vec<String>>,
+  #[serde(default)]
+  pub denied_scopes: Vec<String>,
+  #[serde(default)]
+  pub load_on_startup: Option<bool>,
+}
+
+/// Request payload for `.../warehouse/auth/keys/issue`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IssueApiKeyRequest {
   #[serde(default)]
   pub api_key: Option<String>,
@@ -134,13 +183,14 @@ pub struct PairRequest {
   pub node: Option<NodeRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct ApiResponse<T: Serialize> {
-  ok: bool,
+/// Standard JSON response envelope returned by Warehouse queryables.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiResponse<T> {
+  pub ok: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
-  data: Option<T>,
+  pub data: Option<T>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  error: Option<String>,
+  pub error: Option<String>,
 }
 
 impl<T: Serialize> ApiResponse<T> {
@@ -250,15 +300,11 @@ async fn request_dual_confirmation(
   approved
 }
 
-fn build_prefixes(instance_id: &str, is_dominant: bool) -> Vec<String> {
-  let mut prefixes = vec![
+fn build_prefixes(instance_id: &str, _is_dominant: bool) -> Vec<String> {
+  vec![
     format!("com/reboot-codes/clover/hub/{instance_id}/warehouse"),
     "com/reboot-codes/clover/hub/@self/warehouse".to_string(),
-  ];
-  if is_dominant {
-    prefixes.push("com/reboot-codes/clover/hub/@master/warehouse".to_string());
-  }
-  prefixes
+  ]
 }
 
 /// Spawns all Warehouse Zenoh queryables and keeps the wildcard subscriber active.
@@ -554,6 +600,266 @@ pub async fn handle_ipc(
                 }
               };
               let _ = query.reply(query.key_expr().as_str(), reply).await;
+            }
+          }
+        }
+      }));
+    }
+
+    // 4b. Warehouse Known Apps Catalog (`.../warehouse/config/apps/catalog`)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let key = format!("{prefix}/config/apps/catalog");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let att_key = attachment_api_key(&query);
+              let raw = payload_str(&query);
+              let req = if raw.trim().is_empty() {
+                CatalogQueryRequest::default()
+              } else {
+                serde_json::from_str::<CatalogQueryRequest>(&raw).unwrap_or_default()
+              };
+              let key_ref = req.api_key.as_deref().or(att_key.as_deref());
+              if !check_perm(&st, key_ref, "management:read:apps").await {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Permission denied: management:read:apps")).await;
+                continue;
+              }
+              let data_dir = st.config.lock().await.data_dir.to_string();
+              let catalog = scan_repo_apps_catalog(std::path::Path::new(&data_dir));
+              let _ = query.reply(query.key_expr().as_str(), ApiResponse::ok(catalog)).await;
+            }
+          }
+        }
+      }));
+    }
+
+    // 4c. Warehouse Install App from Catalog (`.../warehouse/config/apps/install`)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let key = format!("{prefix}/config/apps/install");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let att_key = attachment_api_key(&query);
+              let raw = payload_str(&query);
+              let req: InstallAppRequest = match serde_json::from_str(&raw) {
+                Ok(r) => r,
+                Err(e) => {
+                  let _ = query.reply(query.key_expr().as_str(), err_response(format!("Invalid payload: {e}"))).await;
+                  continue;
+                }
+              };
+              let key_ref = req.api_key.as_deref().or(att_key.as_deref());
+              if !check_perm(&st, key_ref, "management:write:apps").await {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Permission denied: management:write:apps")).await;
+                continue;
+              }
+              let data_dir = st.config.lock().await.data_dir.to_string();
+              let catalog = scan_repo_apps_catalog(std::path::Path::new(&data_dir));
+              let found = catalog.into_iter().find(|entry| {
+                entry.id == req.app_id
+                  && req.repo_id.as_ref().is_none_or(|r| &entry.repo_id == r)
+              });
+              let Some(entry) = found else {
+                let _ = query.reply(query.key_expr().as_str(), err_response(format!("App '{}' not found in repo catalog", req.app_id))).await;
+                continue;
+              };
+              let Some(config_d) = st.config_file_path.lock().await.as_ref().and_then(|p| p.parent().map(|d| d.join("config.d"))) else {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Warehouse config directory unavailable")).await;
+                continue;
+              };
+              let patch_file = config_d.join("patch-apps.json");
+              let mut entries: HashMap<String, serde_json::Value> = if patch_file.exists() {
+                std::fs::read_to_string(&patch_file)
+                  .ok()
+                  .and_then(|c| serde_json_lenient::from_str(&c).ok())
+                  .unwrap_or_default()
+              } else {
+                HashMap::new()
+              };
+              entries.insert(
+                entry.id.clone(),
+                serde_json::json!({
+                  "id": entry.id,
+                  "name": entry.name,
+                  "version": entry.version,
+                  "source_repo": entry.repo_id,
+                  "manifest_path": entry.manifest_path,
+                  "load_on_startup": req.load_on_startup,
+                  "requested_permissions": entry.requested_permissions,
+                  "activities": entry.activities,
+                }),
+              );
+              let _ = std::fs::create_dir_all(&config_d);
+              let reply = match serde_json::to_string_pretty(&entries).and_then(|s| Ok(std::fs::write(&patch_file, s))) {
+                Ok(Ok(_)) => ApiResponse::ok(entry),
+                _ => err_response("Failed to persist patch-apps.json"),
+              };
+              let _ = query.reply(query.key_expr().as_str(), reply).await;
+            }
+          }
+        }
+      }));
+    }
+
+    // 4d. Warehouse App Permissions & Startup Compiler (`.../warehouse/config/apps/permissions`)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let iid = instance_id.clone();
+      let key = format!("{prefix}/config/apps/permissions");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let att_key = attachment_api_key(&query);
+              let raw = payload_str(&query);
+              let req: AppPermissionsRequest = match serde_json::from_str(&raw) {
+                Ok(r) => r,
+                Err(e) => {
+                  let _ = query.reply(query.key_expr().as_str(), err_response(format!("Invalid payload: {e}"))).await;
+                  continue;
+                }
+              };
+              let key_ref = req.api_key.as_deref().or(att_key.as_deref());
+              if !check_perm(&st, key_ref, "management:write:apps").await {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Permission denied: management:write:apps")).await;
+                continue;
+              }
+              let Some(config_d) = st.config_file_path.lock().await.as_ref().and_then(|p| p.parent().map(|d| d.join("config.d"))) else {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Warehouse config directory unavailable")).await;
+                continue;
+              };
+              let patch_file = config_d.join("patch-apps.json");
+              let mut entries: HashMap<String, serde_json::Value> = if patch_file.exists() {
+                std::fs::read_to_string(&patch_file)
+                  .ok()
+                  .and_then(|c| serde_json_lenient::from_str(&c).ok())
+                  .unwrap_or_default()
+              } else {
+                HashMap::new()
+              };
+              let mut app_obj = entries
+                .get(&req.app_id)
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+              let requested: Vec<String> = app_obj
+                .get("requested_permissions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+              let compiled = compile_app_permission_stack(
+                &requested,
+                req.granted_scopes.as_deref(),
+                &req.denied_scopes,
+                &iid,
+              );
+              app_obj.insert(
+                "granted_scopes".to_string(),
+                serde_json::to_value(&compiled.effective_scopes).unwrap_or_default(),
+              );
+              app_obj.insert(
+                "denied_scopes".to_string(),
+                serde_json::to_value(&compiled.denied_scopes).unwrap_or_default(),
+              );
+              if let Some(startup) = req.load_on_startup {
+                app_obj.insert("load_on_startup".to_string(), serde_json::Value::Bool(startup));
+              }
+              entries.insert(req.app_id.clone(), serde_json::Value::Object(app_obj));
+              let _ = std::fs::create_dir_all(&config_d);
+              let _ = serde_json::to_string_pretty(&entries).map(|s| std::fs::write(&patch_file, s));
+
+              let snapshot = {
+                let mut auth = st.auth_state.lock().await;
+                let key_id = format!("app-{}", req.app_id);
+                if let Some(rec) = auth.keys.get_mut(&key_id) {
+                  rec.scopes = compiled.effective_scopes.clone();
+                }
+                if let Some(cfg_path) = st.config_file_path.lock().await.as_ref() {
+                  let _ = save_auth_state(cfg_path, &auth);
+                }
+                auth.clone()
+              };
+              let data_dir_path = PathBuf::from(st.config.lock().await.data_dir.to_string());
+              let _ = sync_zenoh_auth_and_acl(&data_dir_path, Some(&s), &snapshot, &iid).await;
+              let _ = query.reply(query.key_expr().as_str(), ApiResponse::ok(compiled)).await;
+            }
+          }
+        }
+      }));
+    }
+
+    // 4e. Node/CloverHub Host Restart (`.../warehouse/config/node/*/restart`)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let key = format!("{prefix}/config/node/*/restart");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let att_key = attachment_api_key(&query);
+              let raw = payload_str(&query);
+              let req_key = serde_json::from_str::<CatalogQueryRequest>(&raw)
+                .ok()
+                .and_then(|r| r.api_key);
+              let key_ref = req_key.as_deref().or(att_key.as_deref());
+              if !check_perm(&st, key_ref, "management:write:nodes").await {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Permission denied: management:write:nodes")).await;
+                continue;
+              }
+              info!("Node restart requested on {}", query.key_expr().as_str());
+              let _ = query.reply(query.key_expr().as_str(), ApiResponse::ok(true)).await;
+              tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                let _ = std::process::Command::new("systemctl")
+                  .args(["restart", "clover-hub"])
+                  .status();
+              });
+            }
+          }
+        }
+      }));
+    }
+
+    // 4f. System & Spanner Themes (`.../warehouse/config/themes`)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let key = format!("{prefix}/config/themes");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let data_dir = st
+                .config_file_path
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| std::path::PathBuf::from("/opt/clover"));
+              let presets = crate::server::warehouse::themes::load_theme_presets(&data_dir);
+              let reply = ApiResponse::ok(presets);
+              let _ = query.reply(query.key_expr().as_str(), serde_json::to_string(&reply).unwrap_or_default()).await;
             }
           }
         }
@@ -860,6 +1166,32 @@ pub async fn handle_ipc(
       }));
     }
 
+    // 6b. Confirmation prompt bridge (used by AppDaemon/services to prompt SystemUI/Spanner)
+    {
+      let s = ipc_session.clone();
+      let st = store.clone();
+      let tok = ipc_token.clone();
+      let iid = instance_id.clone();
+      let key = format!("{prefix}/confirmations/prompt");
+      tasks.push(tokio::spawn(async move {
+        let Ok(q) = s.declare_queryable(&key).await else { return };
+        loop {
+          tokio::select! {
+            _ = tok.cancelled() => break,
+            Ok(query) = q.recv_async() => {
+              let raw = payload_str(&query);
+              if let Ok(req) = serde_json::from_str::<ConfirmationRequest>(&raw) {
+                let approved = request_dual_confirmation(&s, &st, &iid, &req.action, &req.target, &req.summary).await;
+                let _ = query.reply(query.key_expr().as_str(), ApiResponse::ok(approved)).await;
+              } else {
+                let _ = query.reply(query.key_expr().as_str(), err_response("Invalid ConfirmationRequest payload")).await;
+              }
+            }
+          }
+        }
+      }));
+    }
+
     // 7. Confirmation responder (SystemUI Overlay or Spanner)
     {
       let s = ipc_session.clone();
@@ -923,4 +1255,65 @@ pub async fn handle_ipc(
   for t in tasks {
     t.abort();
   }
+}
+
+/// Scans `<data_dir>/repos/` for `app.json` / `clover-app.json` manifests to build
+/// the known-apps catalog returned by `.../warehouse/config/apps/catalog`.
+fn scan_repo_apps_catalog(data_dir: &std::path::Path) -> Vec<RepoAppCatalogEntry> {
+  let repos_root = data_dir.join("repos");
+  if !repos_root.exists() {
+    return Vec::new();
+  }
+  let mut entries = Vec::new();
+  let mut stack = vec![(repos_root.clone(), 0usize)];
+  while let Some((dir, depth)) = stack.pop() {
+    if depth > 4 {
+      continue;
+    }
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+      continue;
+    };
+    for entry in read_dir.flatten() {
+      let path = entry.path();
+      if path.is_dir() {
+        stack.push((path, depth + 1));
+        continue;
+      }
+      let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+      if file_name != "app.json" && file_name != "clover-app.json" {
+        continue;
+      }
+      let Ok(raw) = std::fs::read_to_string(&path) else {
+        continue;
+      };
+      if let Ok(manifest) = serde_json_lenient::from_str::<AppManifest>(&raw) {
+        let rel = path
+          .strip_prefix(&repos_root)
+          .unwrap_or(&path)
+          .to_string_lossy()
+          .to_string();
+        let repo_id = rel
+          .split(std::path::MAIN_SEPARATOR)
+          .next()
+          .unwrap_or("unknown")
+          .to_string();
+        entries.push(RepoAppCatalogEntry {
+          id: manifest.id,
+          name: manifest.name,
+          version: manifest.version,
+          description: manifest.description,
+          repo_id: manifest.source_repo.unwrap_or(repo_id),
+          manifest_path: rel,
+          requested_permissions: manifest.requested_permissions,
+          activities: if manifest.activities.is_empty() {
+            vec![AppActivitySpec::primary_default()]
+          } else {
+            manifest.activities
+          },
+        });
+      }
+    }
+  }
+  entries.sort_by(|a, b| a.id.cmp(&b.id));
+  entries
 }

@@ -65,17 +65,32 @@ class AppSummary {
   final String version;
   final String name;
   final bool initialized;
+  final bool running;
+  final bool loadOnStartup;
+  final List<String> requestedPermissions;
+  final List<String> grantedScopes;
 
   const AppSummary({
     required this.id,
     required this.version,
     required this.name,
     required this.initialized,
+    required this.running,
+    required this.loadOnStartup,
+    required this.requestedPermissions,
+    required this.grantedScopes,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ version.hashCode ^ name.hashCode ^ initialized.hashCode;
+      id.hashCode ^
+      version.hashCode ^
+      name.hashCode ^
+      initialized.hashCode ^
+      running.hashCode ^
+      loadOnStartup.hashCode ^
+      requestedPermissions.hashCode ^
+      grantedScopes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -85,7 +100,11 @@ class AppSummary {
           id == other.id &&
           version == other.version &&
           name == other.name &&
-          initialized == other.initialized;
+          initialized == other.initialized &&
+          running == other.running &&
+          loadOnStartup == other.loadOnStartup &&
+          requestedPermissions == other.requestedPermissions &&
+          grantedScopes == other.grantedScopes;
 }
 
 /// Subject category for a Warehouse API key.
@@ -129,6 +148,32 @@ class CloverLogRecord {
           message == other.message &&
           file == other.file &&
           line == other.line;
+}
+
+/// Compiled permission stack returned by Warehouse (`.../warehouse/config/apps/permissions`).
+class CompiledPermissionStack {
+  final List<String> effectiveScopes;
+  final List<String> deniedScopes;
+  final List<String> zenohKeyExprs;
+
+  const CompiledPermissionStack({
+    required this.effectiveScopes,
+    required this.deniedScopes,
+    required this.zenohKeyExprs,
+  });
+
+  @override
+  int get hashCode =>
+      effectiveScopes.hashCode ^ deniedScopes.hashCode ^ zenohKeyExprs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CompiledPermissionStack &&
+          runtimeType == other.runtimeType &&
+          effectiveScopes == other.effectiveScopes &&
+          deniedScopes == other.deniedScopes &&
+          zenohKeyExprs == other.zenohKeyExprs;
 }
 
 /// Component-level alert event emitted on `.../modman/components/by-id/{comp_id}/alerts`.
@@ -361,6 +406,62 @@ enum FrameEncoding {
 
   /// Baseline JPEG compressed byte buffer encoded with `turbojpeg`.
   jpeg,
+}
+
+/// FRB-friendly theme preset with 32-bit ARGB color integers for Flutter `Color(...)`.
+class FrbThemePreset {
+  final String id;
+  final String name;
+  final String brightness;
+  final int backgroundArgb;
+  final int surfaceArgb;
+  final int primaryArgb;
+  final int textArgb;
+  final int mutedTextArgb;
+  final int focusBorderArgb;
+  final int dangerArgb;
+
+  const FrbThemePreset({
+    required this.id,
+    required this.name,
+    required this.brightness,
+    required this.backgroundArgb,
+    required this.surfaceArgb,
+    required this.primaryArgb,
+    required this.textArgb,
+    required this.mutedTextArgb,
+    required this.focusBorderArgb,
+    required this.dangerArgb,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      brightness.hashCode ^
+      backgroundArgb.hashCode ^
+      surfaceArgb.hashCode ^
+      primaryArgb.hashCode ^
+      textArgb.hashCode ^
+      mutedTextArgb.hashCode ^
+      focusBorderArgb.hashCode ^
+      dangerArgb.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FrbThemePreset &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          brightness == other.brightness &&
+          backgroundArgb == other.backgroundArgb &&
+          surfaceArgb == other.surfaceArgb &&
+          primaryArgb == other.primaryArgb &&
+          textArgb == other.textArgb &&
+          mutedTextArgb == other.mutedTextArgb &&
+          focusBorderArgb == other.focusBorderArgb &&
+          dangerArgb == other.dangerArgb;
 }
 
 /// Catalog entry for an authored gesture in Warehouse/ModMan.
@@ -621,6 +722,50 @@ class NodeRecord {
 /// Node role within a multi-node CloverHub instance.
 enum NodeRole { dominant, submissive }
 
+/// Application entry discovered in a synced Warehouse repository catalog.
+class RepoAppCatalogEntry {
+  final String id;
+  final String name;
+  final String version;
+  final String? description;
+  final String repoId;
+  final String manifestPath;
+  final List<String> requestedPermissions;
+
+  const RepoAppCatalogEntry({
+    required this.id,
+    required this.name,
+    required this.version,
+    this.description,
+    required this.repoId,
+    required this.manifestPath,
+    required this.requestedPermissions,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      version.hashCode ^
+      description.hashCode ^
+      repoId.hashCode ^
+      manifestPath.hashCode ^
+      requestedPermissions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RepoAppCatalogEntry &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          version == other.version &&
+          description == other.description &&
+          repoId == other.repoId &&
+          manifestPath == other.manifestPath &&
+          requestedPermissions == other.requestedPermissions;
+}
+
 /// Semantic navigation and interaction actions handled by Clover SystemUI.
 enum SystemUiAction {
   up,
@@ -649,4 +794,29 @@ class SystemUiFocusEvent {
       other is SystemUiFocusEvent &&
           runtimeType == other.runtimeType &&
           focused == other.focused;
+}
+
+/// Unhandled `open-url` event emitted by AppDaemon when no app handler is registered.
+class UnhandledUrlEvent {
+  final String url;
+  final String? sourceAppId;
+  final String timestamp;
+
+  const UnhandledUrlEvent({
+    required this.url,
+    this.sourceAppId,
+    required this.timestamp,
+  });
+
+  @override
+  int get hashCode => url.hashCode ^ sourceAppId.hashCode ^ timestamp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UnhandledUrlEvent &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          sourceAppId == other.sourceAppId &&
+          timestamp == other.timestamp;
 }

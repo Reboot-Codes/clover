@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sliver_dashboard/sliver_dashboard.dart';
 import 'package:spanner/services/clover_state.dart';
+import 'package:spanner/src/rust/frb_api.dart';
 import 'package:spanner/src/rust/models.dart';
 
 /// Movable, resizable Configurator Overview powered by `sliver_dashboard`.
@@ -199,7 +200,7 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
                 subtitle: Text('${m.components.length} component(s) • ${m.connectionType}'),
                 trailing: const Icon(Icons.chevron_right, size: 18),
                 onTap: session.instanceId != null
-                    ? () => context.push(
+                    ? () => context.go(
                           '/configurator/${session.instanceId}/modules/${m.id}',
                         )
                     : null,
@@ -260,32 +261,70 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
     );
   }
 
+  Future<void> _showNodesDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => const _NodesManagementDialog(),
+    );
+  }
+
+  Future<void> _restartHost() async {
+    try {
+      await frbRestartNode(nodeId: '@master');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('CloverHub restart requested')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to restart host: $e')),
+      );
+    }
+  }
+
   Widget _buildPowerConnectivityCard(CloverSessionState session) {
     final canPorts = session.ports?.can2.length ?? 0;
     final uartPorts = session.ports?.uart.length ?? 0;
     return _cardShell(
       title: 'Power & Connectivity',
       icon: Icons.bolt,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          _statusTile(
-            label: 'Zenoh',
-            value: session.connected ? 'Connected' : 'Offline',
-            color: session.connected ? Colors.green : Colors.red,
-          ),
-          _statusTile(
-            label: 'Hosts',
-            value: '${session.hosts.length}',
-            color: session.hosts.isNotEmpty ? Colors.green : Colors.grey,
-          ),
-          _statusTile(
-            label: 'Ports (CAN2 / UART)',
-            value: '$canPorts / $uartPorts',
-            color: (canPorts + uartPorts) > 0 ? Colors.blue : Colors.grey,
-          ),
-        ],
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.hub_outlined, size: 18),
+          tooltip: 'Manage Nodes',
+          visualDensity: VisualDensity.compact,
+          onPressed: session.connected ? _showNodesDialog : null,
+        ),
+        IconButton(
+          icon: const Icon(Icons.restart_alt, size: 18),
+          tooltip: 'Restart CloverHub Host',
+          visualDensity: VisualDensity.compact,
+          onPressed: session.connected ? _restartHost : null,
+        ),
+      ],
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _statusTile(
+              label: 'Zenoh',
+              value: session.connected ? 'Connected' : 'Offline',
+              color: session.connected ? Colors.green : Colors.red,
+            ),
+            _statusTile(
+              label: 'Hosts',
+              value: '${session.hosts.length}',
+              color: session.hosts.isNotEmpty ? Colors.green : Colors.grey,
+            ),
+            _statusTile(
+              label: 'Ports (CAN2 / UART)',
+              value: '$canPorts / $uartPorts',
+              color: (canPorts + uartPorts) > 0 ? Colors.blue : Colors.grey,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -585,6 +624,108 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
           );
         },
       ),
+    );
+  }
+}
+
+class _NodesManagementDialog extends StatefulWidget {
+  const _NodesManagementDialog();
+
+  @override
+  State<_NodesManagementDialog> createState() => _NodesManagementDialogState();
+}
+
+class _NodesManagementDialogState extends State<_NodesManagementDialog> {
+  bool _loading = true;
+  String? _error;
+  List<NodeRecord> _nodes = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await frbListNodes();
+      if (!mounted) return;
+      setState(() {
+        _nodes = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Cluster Nodes'),
+      content: SizedBox(
+        width: 460,
+        height: 320,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(child: Text('Failed to load nodes: $_error'))
+                : _nodes.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No nodes registered in Warehouse.',
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: _nodes.length,
+                        itemBuilder: (ctx, i) {
+                          final n = _nodes[i];
+                          return ListTile(
+                            leading: const Icon(Icons.memory),
+                            title: Text(n.name ?? n.nodeId),
+                            subtitle: Text(
+                              '${n.nodeId} • ${n.role.name}${n.address != null ? ' • ${n.address}' : ''}',
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.restart_alt),
+                                  tooltip: 'Restart Node',
+                                  onPressed: () async {
+                                    await frbRestartNode(nodeId: n.nodeId);
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  tooltip: 'Remove Node',
+                                  onPressed: () async {
+                                    await frbRemoveNode(nodeId: n.nodeId);
+                                    await _load();
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+      ),
+      actions: [
+        TextButton(onPressed: _load, child: const Text('Refresh')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

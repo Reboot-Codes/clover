@@ -34,8 +34,9 @@ pub mod system_ui;
 use self::system_ui::system_ui_main;
 use crate::server::renderer::ipc::handle_ipc;
 use crate::utils::{
-  configure_zenoh,
   RecvSync,
+  ZenohQueryError,
+  ZenohQueryExt,
 };
 use queues::*;
 use std::sync::Arc;
@@ -163,6 +164,7 @@ pub async fn renderer_main(
 
           let (input_tx, input_rx) = std::sync::mpsc::channel();
           let (polaris_tx, polaris_rx) = std::sync::mpsc::channel();
+          let (confirmation_tx, confirmation_rx) = std::sync::mpsc::channel();
           let ipc_token = cancellation_tokens.0.clone();
           let ipc_session = session.clone();
           let ipc_handle = tokio::task::spawn(handle_ipc(
@@ -171,6 +173,7 @@ pub async fn renderer_main(
             instance_id.clone(),
             input_tx,
             polaris_tx,
+            confirmation_tx,
           ));
 
           let display_registration_queue = Arc::new(StdMutex::new(queue![]));
@@ -182,6 +185,7 @@ pub async fn renderer_main(
             exit_channel: RecvSync(bevy_cancel_rx),
             input_channel: RecvSync(input_rx),
             polaris_channel: RecvSync(polaris_rx),
+            confirmation_channel: RecvSync(confirmation_rx),
             focus_timeout: std::time::Duration::from_secs(focus_timeout_secs),
             event_loop_proxy: event_loop_proxy.clone(),
             display_registration_queue: display_registration_queue.clone(),
@@ -212,60 +216,24 @@ pub async fn renderer_main(
             .run_until_cancelled(async move {
               debug!("Waiting for ModMan to be ready...");
 
-              let modman_status_subscriber = init_session
-                .declare_subscriber(format!("{modman_evt_id}/status"))
-                .await
-                .unwrap();
-
-              let modman_ready = loop {
-                match tokio::time::timeout(
+              let modman_ready = match init_session
+                .wait_for_status(
+                  &format!("{modman_evt_id}/status"),
                   std::time::Duration::from_millis(500),
-                  modman_status_subscriber.recv_async(),
+                  None,
+                  |status| status.starts_with("ready") || status == "error",
                 )
                 .await
-                {
-                  Ok(Ok(sample)) => {
-                    let status = sample
-                      .payload()
-                      .try_to_string()
-                      .unwrap_or_else(|e| e.to_string().into());
-                    if status.starts_with("ready") || status == "error" {
-                      debug!("ModMan Status: {status}");
-                      break status.to_string();
-                    }
-                  }
-                  Ok(Err(e)) => {
-                    error!("Subscriber channel error: {e}");
-                    break "error".to_string();
-                  }
-                  Err(_) => {
-                    debug!("Timed out waiting for ModMan status, querying cache directly...");
-                    match init_session.get(format!("{modman_evt_id}/status")).await {
-                      Ok(replies) => {
-                        if let Ok(reply) = replies.recv_async().await {
-                          if let Ok(sample) = reply.into_result() {
-                            let status = sample
-                              .payload()
-                              .try_to_string()
-                              .unwrap_or_else(|e| e.to_string().into());
-                            if status.starts_with("ready") || status == "error" {
-                              debug!("ModMan Status (from cache query): {status}");
-                              break status.to_string();
-                            }
-                          }
-                        }
-                        debug!("No cached ModMan status yet, retrying...");
-                      }
-                      Err(e) => {
-                        error!("Failed to query ModMan status: {e}");
-                        break "error".to_string();
-                      }
-                    }
-                  }
+              {
+                Ok(status) => {
+                  debug!("ModMan Status: {status}");
+                  status
+                }
+                Err(e) => {
+                  error!("Failed to wait for ModMan status: {e}");
+                  "error".to_string()
                 }
               };
-
-              drop(modman_status_subscriber);
 
               if modman_ready == "error" {
                 error!("Failed to get ModMan ready status!");
@@ -279,42 +247,15 @@ pub async fn renderer_main(
 
               info!("Requesting displays to setup in SystemUI from ModMan...");
 
+              let displays_key = format!("{modman_evt_id}/components/by-type/video/displays/all");
               let displays_payload = loop {
-                match init_session
-                  .get(format!(
-                    "{modman_evt_id}/components/by-type/video/displays/all"
-                  ))
-                  .await
-                {
-                  Ok(reply_fifo) => match reply_fifo.recv_async().await {
-                    Ok(reply) => match reply.result() {
-                      Ok(sample) => {
-                        break Ok(
-                          sample
-                            .payload()
-                            .try_to_string()
-                            .unwrap_or_else(|e| e.to_string().into())
-                            .to_string(),
-                        );
-                      }
-                      Err(e) => {
-                        break Err(
-                          e.payload()
-                            .try_to_string()
-                            .unwrap_or_else(|e| e.to_string().into())
-                            .to_string(),
-                        );
-                      }
-                    },
-                    Err(e) => {
-                      debug!("displays/get queryable not ready yet ({e}), retrying in 100ms...");
-                      tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    }
-                  },
-                  Err(e) => {
-                    error!("Unable to setup Querier:\n{e}");
-                    break Err(e.to_string());
+                match init_session.query_string(&displays_key, None).await {
+                  Ok(payload) => break Ok(payload),
+                  Err(ZenohQueryError::EmptyReply) => {
+                    debug!("displays/get queryable not ready yet, retrying in 100ms...");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                   }
+                  Err(e) => break Err(e.to_string()),
                 }
               };
 

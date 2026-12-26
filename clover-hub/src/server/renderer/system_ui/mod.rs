@@ -70,6 +70,8 @@ pub struct SystemUIIPC {
   pub input_channel: RecvSync<crate::server::renderer::models::SystemUiInputEvent>,
   /// Receiver channel delivering Polaris widget tree updates from `appdaemon` apps.
   pub polaris_channel: RecvSync<polaris::PolarisTreeUpdate>,
+  /// Receiver channel delivering Warehouse confirmation prompts to the SystemUI overlay.
+  pub confirmation_channel: RecvSync<crate::server::warehouse::auth::ConfirmationRequest>,
   /// Inactivity timeout after which SystemUI automatically unfocuses.
   pub focus_timeout: std::time::Duration,
   /// Optional Winit event loop proxy to wake up Bevy when shutting down.
@@ -208,8 +210,10 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
   app
     .init_resource::<SystemUiInputState>()
     .init_resource::<view_manager::FocusState>()
+    .init_resource::<view_manager::ConfirmationQueueState>()
     .init_resource::<view_manager::PluginRegistry>()
     .init_resource::<view_manager::PolarisSurfaces>()
+    .init_resource::<view_manager::PolarisStreamRegistry>()
     .insert_resource(sf_bridge)
     .add_event::<view_manager::PluginInputEvent>()
     .add_event::<plugins::PluginLifecycleEvent>()
@@ -227,7 +231,9 @@ pub fn system_ui_main(custom_bevy_ipc: SystemUIIPC) {
         view_manager::handle_sensor_fusion_plugin_input,
         view_manager::sync_sensor_fusion_polaris_surface,
         view_manager::reconcile_polaris_surfaces,
+        view_manager::pump_polaris_streams,
         view_manager::sync_internal_display_chrome,
+        view_manager::sync_confirmation_overlay,
         capture_event_loop_proxy,
         shutdown_system,
       ),

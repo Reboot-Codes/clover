@@ -7,6 +7,7 @@ use crate::server::renderer::system_ui::systems::displays::DisplayCamera;
 
 use super::models::{
   status_bar_height_for_display,
+  ConfirmationQueueState,
   ContentViewport,
   FocusState,
   PluginRegistry,
@@ -26,6 +27,12 @@ pub struct LauncherOverlayPanel;
 
 #[derive(Component)]
 pub struct LauncherListText;
+
+#[derive(Component)]
+pub struct ConfirmationOverlayPanel;
+
+#[derive(Component)]
+pub struct ConfirmationOverlayText;
 
 /// Spawns and updates Status Bar + Launcher/Overlay chrome exclusively on `internal: true` displays.
 pub fn sync_internal_display_chrome(
@@ -125,6 +132,52 @@ pub fn sync_internal_display_chrome(
               LauncherListText,
             ));
           });
+
+        // Warehouse Confirmation Overlay (highest priority modal on internal displays)
+        root
+          .spawn((
+            Node {
+              position_type: PositionType::Absolute,
+              left: Val::Px(0.0),
+              top: Val::Px(0.0),
+              width: Val::Percent(100.0),
+              height: Val::Percent(100.0),
+              padding: UiRect::all(Val::Px(if is_compact { 6.0 } else { 16.0 })),
+              justify_content: JustifyContent::Center,
+              align_items: AlignItems::Center,
+              display: Display::None,
+              ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.03, 0.92)),
+            ZIndex(20),
+            ConfirmationOverlayPanel,
+          ))
+          .with_children(|modal| {
+            modal
+              .spawn((
+                Node {
+                  width: Val::Percent(92.0),
+                  padding: UiRect::all(Val::Px(if is_compact { 6.0 } else { 14.0 })),
+                  border: UiRect::all(Val::Px(if is_compact { 1.0 } else { 2.0 })),
+                  ..default()
+                },
+                BackgroundColor(Color::srgb(0.07, 0.1, 0.14)),
+                BorderColor(Color::srgb(0.95, 0.65, 0.25)),
+              ))
+              .with_children(|card| {
+                card.spawn((
+                  Text::new(""),
+                  TextFont {
+                    font: font_handle.clone(),
+                    font_size: if is_compact { 8.0 } else { 15.0 },
+                    font_smoothing,
+                    ..default()
+                  },
+                  TextColor(Color::WHITE),
+                  ConfirmationOverlayText,
+                ));
+              });
+          });
       });
   }
 
@@ -158,6 +211,41 @@ pub fn sync_internal_display_chrome(
         .join("\n")
     };
     for mut text in &mut launcher_texts {
+      text.0 = body.clone();
+    }
+  }
+}
+
+/// Updates the Warehouse confirmation modal on `internal: true` displays.
+pub fn sync_confirmation_overlay(
+  confirmations: Res<ConfirmationQueueState>,
+  mut panels: Query<&mut Node, With<ConfirmationOverlayPanel>>,
+  mut texts: Query<&mut Text, With<ConfirmationOverlayText>>,
+) {
+  let active = confirmations.current();
+  for mut node in &mut panels {
+    node.display = if active.is_some() {
+      Display::Flex
+    } else {
+      Display::None
+    };
+  }
+  if let Some(req) = active {
+    let deny_label = if !confirmations.selected_approve {
+      "> [ DENY ]"
+    } else {
+      "  [ DENY ]"
+    };
+    let approve_label = if confirmations.selected_approve {
+      "> [APPROVE]"
+    } else {
+      "  [APPROVE]"
+    };
+    let body = format!(
+      "CONFIRM: {}\nTarget: {}\n{}\n\n{}   {}",
+      req.action, req.target, req.summary, deny_label, approve_label
+    );
+    for mut text in &mut texts {
       text.0 = body.clone();
     }
   }

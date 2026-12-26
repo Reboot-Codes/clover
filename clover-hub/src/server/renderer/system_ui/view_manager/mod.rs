@@ -23,7 +23,10 @@ pub mod polaris_host;
 pub mod stream;
 
 pub use chrome::{
+  sync_confirmation_overlay,
   sync_internal_display_chrome,
+  ConfirmationOverlayPanel,
+  ConfirmationOverlayText,
   InternalDisplayChrome,
   LauncherListText,
   LauncherOverlayPanel,
@@ -36,6 +39,7 @@ pub use models::{
   ActivityTarget,
   AppInputEvent,
   Composition,
+  ConfirmationQueueState,
   ContentViewport,
   FocusState,
   LaunchableApp,
@@ -59,6 +63,11 @@ pub use polaris_host::{
   sync_sensor_fusion_polaris_surface,
   PolarisSurfaces,
   PolarisViewportHost,
+};
+pub use stream::{
+  pump_polaris_streams,
+  PolarisStreamRegistry,
+  StreamView,
 };
 
 #[cfg(test)]

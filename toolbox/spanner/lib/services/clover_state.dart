@@ -150,6 +150,7 @@ class CloverSessionState {
   final List<FrbRepoEntry> repos;
   final List<NodeRecord> nodes;
   final ConfirmationRequest? pendingConfirmation;
+  final UnhandledUrlEvent? pendingUnhandledUrl;
   final List<CloverLogRecord> logs;
   final List<ComponentAlertEvent> alerts;
   final bool systemUiFocused;
@@ -171,6 +172,7 @@ class CloverSessionState {
     this.repos = const [],
     this.nodes = const [],
     this.pendingConfirmation,
+    this.pendingUnhandledUrl,
     this.logs = const [],
     this.alerts = const [],
     this.systemUiFocused = false,
@@ -202,6 +204,8 @@ class CloverSessionState {
     List<NodeRecord>? nodes,
     ConfirmationRequest? pendingConfirmation,
     bool clearConfirmation = false,
+    UnhandledUrlEvent? pendingUnhandledUrl,
+    bool clearUnhandledUrl = false,
     List<CloverLogRecord>? logs,
     List<ComponentAlertEvent>? alerts,
     bool? systemUiFocused,
@@ -225,6 +229,9 @@ class CloverSessionState {
       pendingConfirmation: clearConfirmation
           ? null
           : (pendingConfirmation ?? this.pendingConfirmation),
+      pendingUnhandledUrl: clearUnhandledUrl
+          ? null
+          : (pendingUnhandledUrl ?? this.pendingUnhandledUrl),
       logs: logs ?? this.logs,
       alerts: alerts ?? this.alerts,
       systemUiFocused: systemUiFocused ?? this.systemUiFocused,
@@ -240,6 +247,7 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
   StreamSubscription<DashboardChangeEvent>? _dashboardSub;
   StreamSubscription<SystemUiFocusEvent>? _focusSub;
   StreamSubscription<ConfirmationRequest>? _confirmationSub;
+  StreamSubscription<UnhandledUrlEvent>? _unhandledUrlSub;
   Timer? _refreshDebounce;
   final Set<DashboardChangeKind> _pendingRefreshes = <DashboardChangeKind>{};
 
@@ -261,12 +269,14 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
     _dashboardSub?.cancel();
     _focusSub?.cancel();
     _confirmationSub?.cancel();
+    _unhandledUrlSub?.cancel();
     _logsSub = null;
     _alertsSub = null;
     _gestureStatusSub = null;
     _dashboardSub = null;
     _focusSub = null;
     _confirmationSub = null;
+    _unhandledUrlSub = null;
   }
 
   /// Connects to [instanceId] over [endpoints] (empty = Zenoh local scouting)
@@ -361,6 +371,15 @@ class CloverSessionNotifier extends Notifier<CloverSessionState> {
     _confirmationSub = frbSubscribeConfirmationRequests().listen((req) {
       state = state.copyWith(pendingConfirmation: req);
     });
+
+    _unhandledUrlSub = frbSubscribeUnhandledUrls().listen((evt) {
+      state = state.copyWith(pendingUnhandledUrl: evt);
+    });
+  }
+
+  /// Clears the currently surfaced unhandled `open-url` event.
+  void clearUnhandledUrl() {
+    state = state.copyWith(clearUnhandledUrl: true);
   }
 
   /// Disconnects the active Zenoh session and clears stream subscriptions.
@@ -726,6 +745,7 @@ final remoteDashboardAvailableProvider =
 /// Persistent user preferences for Spanner.
 class SpannerSettings {
   final String themeMode;
+  final String selectedThemeId;
   final String defaultEndpoint;
   final int discoveryTimeoutMs;
   final bool autoScrollLogs;
@@ -735,6 +755,7 @@ class SpannerSettings {
 
   const SpannerSettings({
     this.themeMode = 'system',
+    this.selectedThemeId = 'recorp-mint',
     this.defaultEndpoint = 'tcp/localhost:6699',
     this.discoveryTimeoutMs = 1500,
     this.autoScrollLogs = true,
@@ -745,6 +766,7 @@ class SpannerSettings {
 
   SpannerSettings copyWith({
     String? themeMode,
+    String? selectedThemeId,
     String? defaultEndpoint,
     int? discoveryTimeoutMs,
     bool? autoScrollLogs,
@@ -754,6 +776,7 @@ class SpannerSettings {
   }) {
     return SpannerSettings(
       themeMode: themeMode ?? this.themeMode,
+      selectedThemeId: selectedThemeId ?? this.selectedThemeId,
       defaultEndpoint: defaultEndpoint ?? this.defaultEndpoint,
       discoveryTimeoutMs: discoveryTimeoutMs ?? this.discoveryTimeoutMs,
       autoScrollLogs: autoScrollLogs ?? this.autoScrollLogs,
@@ -776,6 +799,7 @@ class SpannerSettings {
   factory SpannerSettings.fromJson(Map<String, dynamic> json) =>
       SpannerSettings(
         themeMode: (json['themeMode'] as String?) ?? 'system',
+        selectedThemeId: (json['selectedThemeId'] as String?) ?? 'recorp-mint',
         defaultEndpoint:
             (json['defaultEndpoint'] as String?) ?? 'tcp/localhost:6699',
         discoveryTimeoutMs: (json['discoveryTimeoutMs'] as num?)?.toInt() ?? 1500,
@@ -787,6 +811,7 @@ class SpannerSettings {
 
   Map<String, dynamic> toJson() => {
         'themeMode': themeMode,
+        'selectedThemeId': selectedThemeId,
         'defaultEndpoint': defaultEndpoint,
         'discoveryTimeoutMs': discoveryTimeoutMs,
         'autoScrollLogs': autoScrollLogs,
@@ -797,6 +822,70 @@ class SpannerSettings {
           'remoteDashboardLayout': remoteDashboardLayout,
       };
 }
+
+/// Offline fallback theme presets matching `core/themes/*.json`.
+const List<FrbThemePreset> bundledSystemThemes = [
+  FrbThemePreset(
+    id: 'recorp-mint',
+    name: 'ReCorp Mint',
+    brightness: 'dark',
+    backgroundArgb: 0xFF000000,
+    surfaceArgb: 0xFF101820,
+    primaryArgb: 0xFF7CCF9E,
+    textArgb: 0xFFF2F6FA,
+    mutedTextArgb: 0xFF9EAAB8,
+    focusBorderArgb: 0xFF7CCF9E,
+    dangerArgb: 0xFFFF5A5F,
+  ),
+  FrbThemePreset(
+    id: 'amber-oled',
+    name: 'Amber OLED',
+    brightness: 'dark',
+    backgroundArgb: 0xFF000000,
+    surfaceArgb: 0xFF18120A,
+    primaryArgb: 0xFFFFB347,
+    textArgb: 0xFFFCF5E8,
+    mutedTextArgb: 0xFFBAA68A,
+    focusBorderArgb: 0xFFFFB347,
+    dangerArgb: 0xFFFF5454,
+  ),
+  FrbThemePreset(
+    id: 'cobalt-hud',
+    name: 'Cobalt HUD',
+    brightness: 'dark',
+    backgroundArgb: 0xFF040810,
+    surfaceArgb: 0xFF0E182A,
+    primaryArgb: 0xFF5AA9FF,
+    textArgb: 0xFFEEF5FF,
+    mutedTextArgb: 0xFF94A8C4,
+    focusBorderArgb: 0xFF5AA9FF,
+    dangerArgb: 0xFFFF5C6C,
+  ),
+  FrbThemePreset(
+    id: 'light-lab',
+    name: 'Light Lab',
+    brightness: 'light',
+    backgroundArgb: 0xFFF4F8F6,
+    surfaceArgb: 0xFFFFFFFF,
+    primaryArgb: 0xFF2D8B5F,
+    textArgb: 0xFF121C18,
+    mutedTextArgb: 0xFF5C6E66,
+    focusBorderArgb: 0xFF2D8B5F,
+    dangerArgb: 0xFFD32F2F,
+  ),
+];
+
+/// Theme presets fetched from Warehouse `core/themes/` when connected, with offline fallback.
+final systemThemesProvider = FutureProvider<List<FrbThemePreset>>((ref) async {
+  final connected = ref.watch(cloverSessionProvider.select((s) => s.connected));
+  if (!connected) return bundledSystemThemes;
+  try {
+    final remote = await frbListThemes();
+    return remote.isNotEmpty ? remote : bundledSystemThemes;
+  } catch (_) {
+    return bundledSystemThemes;
+  }
+});
 
 /// Manages persistent [SpannerSettings] in [SharedPreferences].
 class SpannerSettingsNotifier extends AsyncNotifier<SpannerSettings> {

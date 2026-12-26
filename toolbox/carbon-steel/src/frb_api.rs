@@ -26,6 +26,7 @@ use crate::{
     AppSummary,
     AuthSubjectType,
     CloverLogRecord,
+    CompiledPermissionStack,
     ComponentAlertEvent,
     ComponentTargetInput,
     ConfirmationRequest,
@@ -33,15 +34,18 @@ use crate::{
     DashboardChangeEvent,
     DiscoveredInstance,
     DisplayFrameEvent,
+    FrbThemePreset,
     GestureCatalogItem,
     GestureStatusEvent,
     GestureUpdateCommand,
     InstanceStatus,
     ModuleSummary,
     NodeRecord,
+    RepoAppCatalogEntry,
     SystemUiAction,
     SystemUiFocusEvent,
     SystemUiInputEvent,
+    UnhandledUrlEvent,
   },
 };
 
@@ -573,4 +577,158 @@ pub async fn frb_restart_service(service: String) -> Result<(), String> {
     .restart_service(&service)
     .await
     .map_err(|e| e.to_string())
+}
+
+/// FFI-friendly SensorFusion response configuration entry.
+#[derive(Debug, Clone)]
+pub struct FrbSensorFusionResponse {
+  pub id: String,
+  pub json_value: String,
+}
+
+/// Lists known applications indexed from synced Warehouse repositories.
+pub async fn frb_list_app_catalog() -> Result<Vec<RepoAppCatalogEntry>, String> {
+  let client = current_client().await?;
+  client
+    .list_app_catalog(client.api_key())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Installs an application from the Warehouse repo catalog into `patch-apps.json`.
+pub async fn frb_install_app(
+  app_id: String,
+  repo_id: Option<String>,
+  load_on_startup: bool,
+) -> Result<RepoAppCatalogEntry, String> {
+  let client = current_client().await?;
+  client
+    .install_app(&app_id, repo_id.as_deref(), load_on_startup, client.api_key())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Compiles and updates an application's permission stack and `load_on_startup` setting.
+pub async fn frb_set_app_permissions(
+  app_id: String,
+  granted_scopes: Option<Vec<String>>,
+  denied_scopes: Vec<String>,
+  load_on_startup: Option<bool>,
+) -> Result<CompiledPermissionStack, String> {
+  let client = current_client().await?;
+  client
+    .set_app_permissions(
+      &app_id,
+      granted_scopes,
+      denied_scopes,
+      load_on_startup,
+      client.api_key(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Registers or updates a host node in Warehouse (`patch-nodes.json`).
+pub async fn frb_upsert_node(node: NodeRecord) -> Result<Vec<NodeRecord>, String> {
+  let client = current_client().await?;
+  let map = client
+    .upsert_node(node, client.api_key())
+    .await
+    .map_err(|e| e.to_string())?;
+  let mut list: Vec<NodeRecord> = map.into_values().collect();
+  list.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+  Ok(list)
+}
+
+/// Requests a CloverHub host/service restart for `node_id` (e.g. `@master`).
+pub async fn frb_restart_node(node_id: String) -> Result<bool, String> {
+  let client = current_client().await?;
+  client
+    .restart_node(&node_id, client.api_key())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Sets a custom pretty name on an adopted module in Warehouse (`patch-modules.json`).
+pub async fn frb_rename_module(module_id: String, custom_name: String) -> Result<(), String> {
+  let client = current_client().await?;
+  client
+    .rename_module(&module_id, &custom_name, client.api_key())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Removes an adopted module from Warehouse (`patch-modules.json`).
+pub async fn frb_remove_module(module_id: String) -> Result<(), String> {
+  let client = current_client().await?;
+  client
+    .remove_module(&module_id, client.api_key())
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Lists SensorFusion response entries from Warehouse (`patch-sensor_fusion.json`).
+pub async fn frb_list_sensor_fusion_responses() -> Result<Vec<FrbSensorFusionResponse>, String> {
+  let client = current_client().await?;
+  let map = client
+    .list_sensor_fusion_responses(client.api_key())
+    .await
+    .map_err(|e| e.to_string())?;
+  let mut list: Vec<FrbSensorFusionResponse> = map
+    .into_iter()
+    .map(|(id, val)| FrbSensorFusionResponse {
+      id,
+      json_value: serde_json::to_string_pretty(&val).unwrap_or_default(),
+    })
+    .collect();
+  list.sort_by(|a, b| a.id.cmp(&b.id));
+  Ok(list)
+}
+
+/// Upserts a SensorFusion response entry in Warehouse (`patch-sensor_fusion.json`).
+pub async fn frb_upsert_sensor_fusion_response(
+  id: String,
+  json_value: String,
+) -> Result<(), String> {
+  let client = current_client().await?;
+  let val: serde_json::Value =
+    serde_json::from_str(&json_value).map_err(|e| format!("Invalid JSON: {e}"))?;
+  client
+    .upsert_sensor_fusion_response(&id, val, client.api_key())
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+/// Removes a SensorFusion response entry from Warehouse (`patch-sensor_fusion.json`).
+pub async fn frb_remove_sensor_fusion_response(id: String) -> Result<(), String> {
+  let client = current_client().await?;
+  client
+    .remove_sensor_fusion_response(&id, client.api_key())
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+/// Lists SystemUI & Spanner theme presets from Warehouse (`core/themes/`).
+pub async fn frb_list_themes() -> Result<Vec<FrbThemePreset>, String> {
+  let list = current_client()
+    .await?
+    .list_themes()
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(list.into_iter().map(FrbThemePreset::from).collect())
+}
+
+/// Streams unhandled `open-url` events from AppDaemon into Dart via `StreamSink`.
+pub async fn frb_subscribe_unhandled_urls(
+  sink: crate::frb_generated::StreamSink<UnhandledUrlEvent>,
+) -> Result<(), String> {
+  let rx = current_client()
+    .await?
+    .subscribe_unhandled_urls()
+    .await
+    .map_err(|e| e.to_string())?;
+  forward_broadcast(rx, sink);
+  Ok(())
 }

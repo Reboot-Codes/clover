@@ -177,6 +177,11 @@ pub fn save_nodes_state(config_file_path: &Path, state: &NodesPatchState) -> any
 }
 
 /// Checks whether a presented API key satisfies `required_scope`.
+///
+/// Paired [`AuthSubjectType::Configurator`] and [`AuthSubjectType::Admin`] keys
+/// only require a valid, non-revoked key (bypassing granular scope checks),
+/// whereas [`AuthSubjectType::Application`] and other subject types enforce
+/// granular scope matching.
 pub fn has_permission(
   state: &AuthPatchState,
   primary_api_key: &str,
@@ -196,7 +201,58 @@ pub fn has_permission(
     .keys
     .values()
     .filter(|rec| !rec.revoked && rec.key == key)
-    .any(|rec| rec.scopes.iter().any(|s| scope_matches(s, required_scope)))
+    .any(|rec| {
+      matches!(
+        rec.subject_type,
+        AuthSubjectType::Admin | AuthSubjectType::Configurator
+      ) || rec.scopes.iter().any(|s| scope_matches(s, required_scope))
+    })
+}
+
+/// Output of compiling an application's requested permissions and user overrides
+/// into Warehouse API scopes, Zenoh ACL key expressions, and container entitlements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompiledPermissionStack {
+  pub effective_scopes: Vec<String>,
+  pub denied_scopes: Vec<String>,
+  pub zenoh_key_exprs: Vec<String>,
+}
+
+/// Compiles an application's permission stack from its manifest `requested` scopes,
+/// optional user `granted_overrides`, and explicitly `denied` scopes.
+pub fn compile_app_permission_stack(
+  requested: &[String],
+  granted_overrides: Option<&[String]>,
+  denied: &[String],
+  instance_id: &str,
+) -> CompiledPermissionStack {
+  let base = granted_overrides.unwrap_or(requested);
+  let mut effective_scopes = Vec::new();
+  for scope in base {
+    let trimmed = scope.trim();
+    if trimmed.is_empty()
+      || denied.iter().any(|d| d.trim() == trimmed)
+      || effective_scopes.iter().any(|e| e == trimmed)
+    {
+      continue;
+    }
+    effective_scopes.push(trimmed.to_string());
+  }
+
+  let mut zenoh_key_exprs = Vec::new();
+  for scope in &effective_scopes {
+    for expr in scope_to_zenoh_key_exprs(scope, instance_id) {
+      if !zenoh_key_exprs.contains(&expr) {
+        zenoh_key_exprs.push(expr);
+      }
+    }
+  }
+
+  CompiledPermissionStack {
+    effective_scopes,
+    denied_scopes: denied.to_vec(),
+    zenoh_key_exprs,
+  }
 }
 
 fn scope_matches(granted: &str, required: &str) -> bool {
@@ -213,13 +269,11 @@ fn scope_matches(granted: &str, required: &str) -> bool {
 pub fn scope_to_zenoh_key_exprs(scope: &str, instance_id: &str) -> Vec<String> {
   let prefix = format!("com/reboot-codes/clover/hub/{instance_id}");
   let self_prefix = "com/reboot-codes/clover/hub/@self".to_string();
-  let master_prefix = "com/reboot-codes/clover/hub/@master".to_string();
 
   let expand = |suffix: &str| -> Vec<String> {
     vec![
       format!("{prefix}/{suffix}"),
       format!("{self_prefix}/{suffix}"),
-      format!("{master_prefix}/{suffix}"),
     ]
   };
 
@@ -417,9 +471,22 @@ mod tests {
       "k1".to_string(),
       ApiKeyRecord {
         id: "k1".to_string(),
-        key: "secret-1".to_string(),
-        subject_type: AuthSubjectType::Configurator,
+        key: "secret-app".to_string(),
+        subject_type: AuthSubjectType::Application,
         scopes: vec!["management:read:*".to_string(), "modules:sense:blinkie".to_string()],
+        node_id: None,
+        app_id: Some("com.example.app".to_string()),
+        created_at: "now".to_string(),
+        revoked: false,
+      },
+    );
+    state.keys.insert(
+      "cfg1".to_string(),
+      ApiKeyRecord {
+        id: "cfg1".to_string(),
+        key: "secret-spanner".to_string(),
+        subject_type: AuthSubjectType::Configurator,
+        scopes: vec![],
         node_id: None,
         app_id: None,
         created_at: "now".to_string(),
@@ -428,10 +495,28 @@ mod tests {
     );
 
     assert!(has_permission(&state, "admin-key", Some("admin-key"), "anything:at:all"));
-    assert!(has_permission(&state, "admin-key", Some("secret-1"), "management:read:repos"));
-    assert!(!has_permission(&state, "admin-key", Some("secret-1"), "management:write:repos"));
-    assert!(has_permission(&state, "admin-key", Some("secret-1"), "modules:sense:blinkie"));
-    assert!(!has_permission(&state, "admin-key", Some("secret-1"), "modules:command:blinkie"));
+    assert!(has_permission(&state, "admin-key", Some("secret-spanner"), "management:write:repos"));
+    assert!(has_permission(&state, "admin-key", Some("secret-app"), "management:read:repos"));
+    assert!(!has_permission(&state, "admin-key", Some("secret-app"), "management:write:repos"));
+    assert!(has_permission(&state, "admin-key", Some("secret-app"), "modules:sense:blinkie"));
+    assert!(!has_permission(&state, "admin-key", Some("secret-app"), "modules:command:blinkie"));
+  }
+
+  #[test]
+  fn test_compile_app_permission_stack() {
+    let requested = vec![
+      "modules:sense:*".to_string(),
+      "modules:command:blinkie".to_string(),
+    ];
+    let denied = vec!["modules:command:blinkie".to_string()];
+    let compiled = compile_app_permission_stack(&requested, None, &denied, "inst-1");
+    assert_eq!(compiled.effective_scopes, vec!["modules:sense:*".to_string()]);
+    assert!(compiled
+      .zenoh_key_exprs
+      .contains(&"com/reboot-codes/clover/hub/inst-1/modman/**".to_string()));
+    assert!(compiled
+      .zenoh_key_exprs
+      .contains(&"com/reboot-codes/clover/hub/@self/modman/**".to_string()));
   }
 
   #[test]

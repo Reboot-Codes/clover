@@ -2,6 +2,11 @@
 
 use bevy::prelude::*;
 
+use crate::server::appd::models::{
+  format_activity_fqdn,
+  AppLaunchCommand,
+  DEFAULT_ACTIVITY_ID,
+};
 use crate::server::renderer::models::{
   SystemUiAction,
   SystemUiInputEvent,
@@ -15,10 +20,12 @@ use crate::server::renderer::system_ui::SystemUIIPC;
 use super::models::{
   ActivityTarget,
   AppInputEvent,
+  ConfirmationQueueState,
   FocusState,
   PluginInputEvent,
   PluginRegistry,
 };
+use crate::server::warehouse::auth::ConfirmationResponse;
 
 fn publish_focus_state(ipc: &SystemUIIPC, focused: bool) {
   let key = format!(
@@ -37,10 +44,31 @@ fn dispatch_app_launch(ipc: &SystemUIIPC, app_id: &str) {
     "com/reboot-codes/clover/hub/{}/appdaemon/apps/{app_id}/launch",
     ipc.instance_id
   );
-  let session = ipc.zenoh_session.clone();
-  ipc.tokio_handle.spawn(async move {
-    let _ = session.put(&key, "{\"action\":\"launch\"}").await;
-  });
+  let cmd = AppLaunchCommand {
+    action: "launch".to_string(),
+    activity: Some(format_activity_fqdn(app_id, DEFAULT_ACTIVITY_ID)),
+  };
+  if let Ok(payload) = serde_json::to_string(&cmd) {
+    let session = ipc.zenoh_session.clone();
+    ipc.tokio_handle.spawn(async move {
+      let _ = session.put(&key, payload).await;
+    });
+  }
+}
+
+fn dispatch_confirmation_response(ipc: &SystemUIIPC, resp: ConfirmationResponse) {
+  let key = format!(
+    "com/reboot-codes/clover/hub/{}/warehouse/confirmations/respond",
+    ipc.instance_id
+  );
+  if let Ok(payload) = serde_json::to_string(&resp) {
+    let session = ipc.zenoh_session.clone();
+    ipc.tokio_handle.spawn(async move {
+      if let Ok(replies) = session.get(&key).payload(payload).await {
+        let _ = replies.recv_async().await;
+      }
+    });
+  }
 }
 
 /// Outcome of routing a single [`SystemUiInputEvent`] through `view_manager`.
@@ -50,6 +78,7 @@ struct RoutedInputOutcome {
   app_inputs: Vec<AppInputEvent>,
   lifecycle_events: Vec<PluginLifecycleEvent>,
   launch_app_id: Option<String>,
+  confirmation_responses: Vec<ConfirmationResponse>,
 }
 
 /// Pure input-routing step for [`route_system_ui_input`], testable without Zenoh.
@@ -58,8 +87,34 @@ fn apply_input_event(
   now: std::time::Instant,
   registry: &PluginRegistry,
   focus: &mut FocusState,
+  confirmations: &mut ConfirmationQueueState,
 ) -> RoutedInputOutcome {
   let mut out = RoutedInputOutcome::default();
+
+  if confirmations.current().is_some() && event.pressed && event.focus.is_none() {
+    focus.focused = true;
+    focus.last_input_at = Some(now);
+    match event.action {
+      SystemUiAction::Left
+      | SystemUiAction::Right
+      | SystemUiAction::Up
+      | SystemUiAction::Down => {
+        confirmations.selected_approve = !confirmations.selected_approve;
+      }
+      SystemUiAction::Primary => {
+        if let Some(resp) = confirmations.resolve_current(confirmations.selected_approve, focus) {
+          out.confirmation_responses.push(resp);
+        }
+      }
+      SystemUiAction::Back | SystemUiAction::Secondary => {
+        if let Some(resp) = confirmations.resolve_current(false, focus) {
+          out.confirmation_responses.push(resp);
+        }
+      }
+      SystemUiAction::Home | SystemUiAction::FocusToggle => {}
+    }
+    return out;
+  }
 
   if let Some(explicit_focus) = event.focus {
     focus.focused = explicit_focus;
@@ -198,6 +253,7 @@ pub fn route_system_ui_input(
   ipc: Res<SystemUIIPC>,
   registry: Res<PluginRegistry>,
   mut focus: ResMut<FocusState>,
+  mut confirmations: ResMut<ConfirmationQueueState>,
   mut plugin_events: EventWriter<PluginInputEvent>,
   mut lifecycle_events: EventWriter<PluginLifecycleEvent>,
   mut app_events: EventWriter<AppInputEvent>,
@@ -205,8 +261,15 @@ pub fn route_system_ui_input(
   let prev_focused = focus.focused;
   let now = std::time::Instant::now();
 
+  while let Ok(req) = ipc.confirmation_channel.0.try_recv() {
+    confirmations.push(req, &mut focus);
+  }
+
   while let Ok(event) = ipc.input_channel.0.try_recv() {
-    let out = apply_input_event(event, now, &registry, &mut focus);
+    let out = apply_input_event(event, now, &registry, &mut focus, &mut confirmations);
+    for resp in out.confirmation_responses {
+      dispatch_confirmation_response(&ipc, resp);
+    }
     for ev in out.lifecycle_events {
       lifecycle_events.write(ev);
     }
@@ -221,7 +284,9 @@ pub fn route_system_ui_input(
     }
   }
 
-  release_focus_if_timed_out(&mut focus, now, ipc.focus_timeout);
+  if confirmations.current().is_none() {
+    release_focus_if_timed_out(&mut focus, now, ipc.focus_timeout);
+  }
 
   if focus.focused != prev_focused {
     publish_focus_state(&ipc, focus.focused);
@@ -250,9 +315,10 @@ mod tests {
   fn test_focus_toggle_explicit_and_timeout() {
     let reg = PluginRegistry::default();
     let mut focus = FocusState::default();
+    let mut confirms = ConfirmationQueueState::default();
     let t0 = Instant::now();
 
-    apply_input_event(input(SystemUiAction::FocusToggle), t0, &reg, &mut focus);
+    apply_input_event(input(SystemUiAction::FocusToggle), t0, &reg, &mut focus, &mut confirms);
     assert!(focus.focused);
     assert_eq!(focus.last_input_at, Some(t0));
 
@@ -265,7 +331,7 @@ mod tests {
 
     let mut explicit = input(SystemUiAction::Home);
     explicit.focus = Some(true);
-    apply_input_event(explicit, t0, &reg, &mut focus);
+    apply_input_event(explicit, t0, &reg, &mut focus, &mut confirms);
     assert!(focus.focused);
   }
 
@@ -278,19 +344,20 @@ mod tests {
       running: true,
     });
     let mut focus = FocusState::default();
+    let mut confirms = ConfirmationQueueState::default();
     let t0 = Instant::now();
 
     // Home opens launcher and grants focus
-    apply_input_event(input(SystemUiAction::Home), t0, &reg, &mut focus);
+    apply_input_event(input(SystemUiAction::Home), t0, &reg, &mut focus, &mut confirms);
     assert!(focus.focused);
     assert!(focus.launcher_open);
     assert_eq!(focus.launcher_cursor, 0);
 
     // Move cursor to Doom and select it
-    apply_input_event(input(SystemUiAction::Down), t0, &reg, &mut focus);
+    apply_input_event(input(SystemUiAction::Down), t0, &reg, &mut focus, &mut confirms);
     assert_eq!(focus.launcher_cursor, 1);
 
-    let out = apply_input_event(input(SystemUiAction::Primary), t0, &reg, &mut focus);
+    let out = apply_input_event(input(SystemUiAction::Primary), t0, &reg, &mut focus, &mut confirms);
     assert!(!focus.launcher_open);
     assert_eq!(focus.active_target, ActivityTarget::App("com.example.doom".to_string()));
     assert_eq!(out.launch_app_id.as_deref(), Some("com.example.doom"));
@@ -298,9 +365,66 @@ mod tests {
     assert_eq!(out.lifecycle_events[0].kind, PluginLifecycleKind::Paused);
 
     // Subsequent input routes to AppInputEvent
-    let routed = apply_input_event(input(SystemUiAction::Up), t0, &reg, &mut focus);
+    let routed = apply_input_event(input(SystemUiAction::Up), t0, &reg, &mut focus, &mut confirms);
     assert_eq!(routed.app_inputs.len(), 1);
     assert_eq!(routed.app_inputs[0].app_id, "com.example.doom");
     assert!(routed.plugin_inputs.is_empty());
+  }
+
+  #[test]
+  fn test_confirmation_overlay_fifo_toggle_and_focus_restoration() {
+    use crate::server::warehouse::auth::ConfirmationRequest;
+
+    let reg = PluginRegistry::default();
+    let mut focus = FocusState::default();
+    let mut confirms = ConfirmationQueueState::default();
+    let t0 = Instant::now();
+
+    assert!(!focus.focused);
+    confirms.push(
+      ConfirmationRequest {
+        id: "req-1".to_string(),
+        action: "remove_module".to_string(),
+        target: "mod-a".to_string(),
+        summary: "Delete module A".to_string(),
+        requester: Some("primary".to_string()),
+      },
+      &mut focus,
+    );
+    confirms.push(
+      ConfirmationRequest {
+        id: "req-2".to_string(),
+        action: "lan_port".to_string(),
+        target: "22".to_string(),
+        summary: "Allow SSH".to_string(),
+        requester: None,
+      },
+      &mut focus,
+    );
+
+    assert!(focus.focused);
+    assert!(!confirms.selected_approve);
+    assert_eq!(confirms.current().map(|r| r.id.as_str()), Some("req-1"));
+
+    // Toggle to Approve and submit Primary
+    apply_input_event(input(SystemUiAction::Right), t0, &reg, &mut focus, &mut confirms);
+    assert!(confirms.selected_approve);
+    let out1 = apply_input_event(input(SystemUiAction::Primary), t0, &reg, &mut focus, &mut confirms);
+    assert_eq!(out1.confirmation_responses.len(), 1);
+    assert_eq!(out1.confirmation_responses[0].id, "req-1");
+    assert!(out1.confirmation_responses[0].approved);
+
+    // Second request is now front, default Deny, still focused
+    assert!(focus.focused);
+    assert!(!confirms.selected_approve);
+    assert_eq!(confirms.current().map(|r| r.id.as_str()), Some("req-2"));
+
+    // Back denies and restores prior focus (false)
+    let out2 = apply_input_event(input(SystemUiAction::Back), t0, &reg, &mut focus, &mut confirms);
+    assert_eq!(out2.confirmation_responses.len(), 1);
+    assert_eq!(out2.confirmation_responses[0].id, "req-2");
+    assert!(!out2.confirmation_responses[0].approved);
+    assert!(confirms.current().is_none());
+    assert!(!focus.focused);
   }
 }

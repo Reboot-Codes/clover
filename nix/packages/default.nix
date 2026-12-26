@@ -15,6 +15,9 @@ let
     docs-builder-image = import ./containers/docs-builder.nix {
       inherit pkgs craneCtx;
     };
+    app-ts-image = import ./containers/app-ts.nix {
+      inherit pkgs craneCtx repoRoot;
+    };
   };
 in
 libs

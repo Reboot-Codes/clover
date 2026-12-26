@@ -594,18 +594,21 @@ impl CloverClient {
 
   /// Sends an application lifecycle command (`Start`, `Stop`, `Restart`) to AppDaemon.
   pub async fn control_app(&self, app_id: &str, cmd: AppCommand) -> Result<(), CarbonSteelError> {
-    let key = format!("{}/apps/update", self.appd_prefix());
-    let payload = serde_json::json!({
-      "app_id": app_id,
-      "command": cmd,
+    let action = match cmd {
+      AppCommand::Start => "start",
+      AppCommand::Stop => "stop",
+      AppCommand::Restart => "restart",
+    };
+    let launch_key = format!("{}/apps/{app_id}/launch", self.appd_prefix());
+    let launch_payload = serde_json::json!({
+      "action": action,
+      "activity": format!("{app_id}#primary"),
     });
-    let replies = self
+    self
       .session
-      .get(&key)
-      .payload(payload.to_string())
+      .put(&launch_key, launch_payload.to_string())
       .await
       .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
-    let _ = tokio::time::timeout(self.timeout, replies.recv_async()).await;
     Ok(())
   }
 
@@ -1048,6 +1051,36 @@ impl CloverClient {
     Ok(rx)
   }
 
+  /// Subscribes to unhandled `open-url` events emitted by AppDaemon when no app handler matches.
+  pub async fn subscribe_unhandled_urls(
+    &self,
+  ) -> Result<broadcast::Receiver<crate::models::UnhandledUrlEvent>, CarbonSteelError> {
+    let key = format!("{}/open-url/unhandled", self.appd_prefix());
+    let sub = self
+      .session
+      .declare_subscriber(&key)
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let (tx, rx) = broadcast::channel(32);
+    tokio::spawn(async move {
+      loop {
+        match sub.recv_async().await {
+          Ok(sample) => {
+            if let Ok(raw) = sample.payload().try_to_string() {
+              if let Ok(evt) = serde_json::from_str::<crate::models::UnhandledUrlEvent>(&raw) {
+                if tx.send(evt).is_err() && tx.receiver_count() == 0 {
+                  break;
+                }
+              }
+            }
+          }
+          Err(_) => break,
+        }
+      }
+    });
+    Ok(rx)
+  }
+
   /// Responds to a pending Warehouse confirmation request.
   pub async fn respond_to_confirmation(
     &self,
@@ -1070,6 +1103,172 @@ impl CloverClient {
       .await
       .map_err(|_| CarbonSteelError::Zenoh(format!("Timed out restarting {service}")))?;
     Ok(())
+  }
+
+  /// Lists known applications indexed from synced Warehouse repositories.
+  pub async fn list_app_catalog(
+    &self,
+    api_key: Option<&str>,
+  ) -> Result<Vec<crate::models::RepoAppCatalogEntry>, CarbonSteelError> {
+    self
+      .query_warehouse_json("config/apps/catalog", serde_json::json!({ "api_key": api_key }))
+      .await
+  }
+
+  /// Installs a known application from the Warehouse repo catalog into `patch-apps.json`.
+  pub async fn install_app(
+    &self,
+    app_id: &str,
+    repo_id: Option<&str>,
+    load_on_startup: bool,
+    api_key: Option<&str>,
+  ) -> Result<crate::models::RepoAppCatalogEntry, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/apps/install",
+        serde_json::json!({
+          "app_id": app_id,
+          "repo_id": repo_id,
+          "load_on_startup": load_on_startup,
+          "api_key": api_key,
+        }),
+      )
+      .await
+  }
+
+  /// Compiles and persists an application's permission stack and `load_on_startup` setting.
+  pub async fn set_app_permissions(
+    &self,
+    app_id: &str,
+    granted_scopes: Option<Vec<String>>,
+    denied_scopes: Vec<String>,
+    load_on_startup: Option<bool>,
+    api_key: Option<&str>,
+  ) -> Result<crate::models::CompiledPermissionStack, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/apps/permissions",
+        serde_json::json!({
+          "app_id": app_id,
+          "granted_scopes": granted_scopes,
+          "denied_scopes": denied_scopes,
+          "load_on_startup": load_on_startup,
+          "api_key": api_key,
+        }),
+      )
+      .await
+  }
+
+  /// Requests a CloverHub host/service restart for `node_id` (e.g. `@master`).
+  pub async fn restart_node(
+    &self,
+    node_id: &str,
+    api_key: Option<&str>,
+  ) -> Result<bool, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        &format!("config/node/{node_id}/restart"),
+        serde_json::json!({ "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Sets a custom pretty name on an adopted module in `patch-modules.json`.
+  pub async fn rename_module(
+    &self,
+    module_id: &str,
+    custom_name: &str,
+    api_key: Option<&str>,
+  ) -> Result<(), CarbonSteelError> {
+    let _: serde_json::Value = self
+      .query_warehouse_json(
+        "config/modules",
+        serde_json::json!({
+          "action": "upsert",
+          "id": module_id,
+          "value": { "custom_name": custom_name },
+          "api_key": api_key,
+        }),
+      )
+      .await?;
+    Ok(())
+  }
+
+  /// Removes an adopted module from `patch-modules.json` (triggers dual confirmation).
+  pub async fn remove_module(
+    &self,
+    module_id: &str,
+    api_key: Option<&str>,
+  ) -> Result<(), CarbonSteelError> {
+    let _: serde_json::Value = self
+      .query_warehouse_json(
+        "config/modules",
+        serde_json::json!({
+          "action": "remove",
+          "id": module_id,
+          "api_key": api_key,
+        }),
+      )
+      .await?;
+    Ok(())
+  }
+
+  /// Lists SensorFusion response entries from `patch-sensor_fusion.json`.
+  pub async fn list_sensor_fusion_responses(
+    &self,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, serde_json::Value>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/sensor_fusion/responses",
+        serde_json::json!({ "action": "list", "api_key": api_key }),
+      )
+      .await
+  }
+
+  /// Upserts a SensorFusion response entry in `patch-sensor_fusion.json`.
+  pub async fn upsert_sensor_fusion_response(
+    &self,
+    id: &str,
+    value: serde_json::Value,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, serde_json::Value>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/sensor_fusion/responses",
+        serde_json::json!({
+          "action": "upsert",
+          "id": id,
+          "value": value,
+          "api_key": api_key,
+        }),
+      )
+      .await
+  }
+
+  /// Removes a SensorFusion response entry from `patch-sensor_fusion.json`.
+  pub async fn remove_sensor_fusion_response(
+    &self,
+    id: &str,
+    api_key: Option<&str>,
+  ) -> Result<HashMap<String, serde_json::Value>, CarbonSteelError> {
+    self
+      .query_warehouse_json(
+        "config/sensor_fusion/responses",
+        serde_json::json!({
+          "action": "remove",
+          "id": id,
+          "api_key": api_key,
+        }),
+      )
+      .await
+  }
+
+  /// Lists theme presets from `.../warehouse/config/themes`.
+  pub async fn list_themes(&self) -> Result<Vec<crate::models::SystemThemePreset>, CarbonSteelError> {
+    self
+      .query_warehouse_json("config/themes", serde_json::json!({}))
+      .await
   }
 
   /// Closes the underlying Zenoh session.

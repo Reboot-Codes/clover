@@ -21,7 +21,7 @@ use crate::server::renderer::models::RendererConfig;
 #[serde(rename_all = "snake_case")]
 pub enum NodeRole {
   /// Primary node that holds the full configuration, manages repos/auth/ACLs,
-  /// and responds to global `@master` / listing queries.
+  /// and responds to instance-wide listing/management queries.
   #[default]
   Dominant,
   /// Secondary/wireless node that pulls compiled configuration over Zenoh from

@@ -87,6 +87,13 @@ let
         ]
       )
     }:$ANDROID_SDK_ROOT/platform-tools:$PATH"
+    export PKG_CONFIG_PATH="${
+      pkgs.lib.makeSearchPathOutput "dev" "lib/pkgconfig" libraries
+    }:${
+      pkgs.lib.makeSearchPath "lib/pkgconfig" libraries
+    }:${
+      pkgs.lib.makeSearchPath "share/pkgconfig" libraries
+    }''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
     if [ -f "android/local.properties" ] && ! grep -q "^sdk.dir=$ANDROID_SDK_ROOT$" "android/local.properties"; then
       ${pkgs.gnused}/bin/sed -i "s|^sdk.dir=.*|sdk.dir=$ANDROID_SDK_ROOT|" "android/local.properties"
     fi
@@ -130,13 +137,16 @@ craneLib.devShell {
       cloverFlutter
       cloverHubZenoh
 
-      # Docs
+      # Docs & SDKs
       nodejs_22
       yarn-berry
       bun
+      python3
+      maturin
 
       # Spanner / Android
       flutter
+      flutter_rust_bridge_codegen
       jdk17
       cargo-ndk
       androidSdk

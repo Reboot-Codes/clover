@@ -1,3 +1,5 @@
+import 'dart:io' show Platform, Process;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -247,6 +249,39 @@ class _ConfiguratorShellState extends ConsumerState<ConfiguratorShell> {
     );
   }
 
+  Future<void> _openExternalUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Only http/https URLs can be opened externally.')),
+      );
+      return;
+    }
+    try {
+      if (Platform.isLinux) {
+        await Process.start('xdg-open', [rawUrl]);
+      } else if (Platform.isMacOS) {
+        await Process.start('open', [rawUrl]);
+      } else if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', rawUrl]);
+      } else if (Platform.isAndroid) {
+        await Process.start('am', [
+          'start',
+          '-a',
+          'android.intent.action.VIEW',
+          '-d',
+          rawUrl,
+        ]);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to open URL: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final int selectedIndex = widget.navigationShell.currentIndex;
@@ -286,6 +321,74 @@ class _ConfiguratorShellState extends ConsumerState<ConfiguratorShell> {
                     .respondToConfirmation(next.id, true);
               },
               child: const Text("Approve"),
+            ),
+          ],
+        ),
+      );
+    });
+
+    ref.listen(cloverSessionProvider.select((s) => s.pendingUnhandledUrl), (
+      prev,
+      next,
+    ) {
+      if (next == null || prev?.timestamp == next.timestamp || !context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unhandled URL: ${next.url}'),
+          action: SnackBarAction(
+            label: 'Copy',
+            onPressed: () => Clipboard.setData(ClipboardData(text: next.url)),
+          ),
+        ),
+      );
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Unhandled URL Request'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                next.sourceAppId != null
+                    ? 'Requested by: ${next.sourceAppId}'
+                    : 'No Clover app handler is registered for this URL.',
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                next.url,
+                style: const TextStyle(fontFamily: 'monospace'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                ref.read(cloverSessionProvider.notifier).clearUnhandledUrl();
+              },
+              child: const Text('Dismiss'),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy'),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: next.url));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('URL copied to clipboard')),
+                );
+              },
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Open'),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                ref.read(cloverSessionProvider.notifier).clearUnhandledUrl();
+                _openExternalUrl(next.url);
+              },
             ),
           ],
         ),

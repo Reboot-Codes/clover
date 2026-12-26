@@ -8,8 +8,12 @@
 //! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/status`: Emits AppDaemon initialization and readiness states.
 //!   Implemented by [`appd_main`].
 //!
+//! ### Queryables
+//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/apps/all`: Returns `Vec<`[`models::AppSummary`]`>`.
+//!
 //! ### Subscribers
-//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/**`: Ingests container and application control events.
+//! - `com/reboot-codes/clover/hub/{instance_id}/appdaemon/apps/{app_id}/launch`:
+//!   Accepts [`models::AppLaunchCommand`] (`launch`, `start`, `stop`, `restart`) with `{app_id}#{activity_id}` targets.
 //!   Implemented by [`ipc::handle_ipc`].
 
 
@@ -17,19 +21,24 @@ pub mod docker;
 pub mod ipc;
 pub mod models;
 
-use crate::{
-  server::appd::ipc::handle_ipc,
-  utils::configure_zenoh,
+use crate::server::appd::ipc::{
+  handle_ipc,
+  publish_apps_catalog,
 };
-
-use self::docker::init_app;
+use self::docker::{
+  init_app,
+  remove_app,
+  AppContainerContext,
+};
 use bollard::{
   Docker,
   API_DEFAULT_VERSION,
 };
-use docker::remove_app;
 use models::AppDStore;
-use std::sync::Arc;
+use std::{
+  path::PathBuf,
+  sync::Arc,
+};
 use tokio_util::sync::CancellationToken;
 use tracing::{
   debug,
@@ -68,12 +77,13 @@ pub async fn appd_main(
 ) {
   info!("Starting AppDaemon...");
 
-  let (docker_path, instance_id, primary_api_key) = {
+  let (docker_path, instance_id, primary_api_key, data_dir) = {
     let cfg = store.config.lock().await;
     (
       cfg.docker_daemon.clone(),
       cfg.instance_id.clone(),
       cfg.primary_api_key.clone(),
+      PathBuf::from(cfg.data_dir.to_string()),
     )
   };
   let evt_id = crate::server::service_evt_id(&instance_id, SERVICE_NAME);
@@ -95,25 +105,49 @@ pub async fn appd_main(
                 .await
                 .unwrap();
 
+              let container_ctx = AppContainerContext {
+                data_dir,
+                instance_id: instance_id.clone(),
+                zenoh_port: port,
+                primary_api_key: primary_api_key.clone(),
+                session: session.clone(),
+              };
+
               let ipc_token = cancellation_tokens.0.clone();
               let ipc_session = session.clone();
               let ipc_evt_id = evt_id.clone();
-              let ipc_handle = tokio::task::spawn(handle_ipc(ipc_token, ipc_session, ipc_evt_id));
+              let ipc_store = store.clone();
+              let ipc_docker = docker.clone();
+              let ipc_ctx = container_ctx.clone();
+              let ipc_handle = tokio::task::spawn(handle_ipc(
+                ipc_token,
+                ipc_session,
+                ipc_evt_id,
+                ipc_store,
+                ipc_docker,
+                ipc_ctx,
+              ));
 
               let init_session = session.clone();
+              let init_evt_id = evt_id.clone();
               let init_store = Arc::new(store.clone());
               let init_docker = docker.clone();
+              let init_ctx = container_ctx.clone();
               cancellation_tokens
                 .0
                 .run_until_cancelled(async move {
                   let mut init_apps = init_store.applications.lock().await;
                   let mut apps_initialized = 0;
 
-                  if init_apps.len() == 0 {
+                  if init_apps.is_empty() {
                     info!("No pre-configured applications to initialize.");
                   } else {
                     for (id, spec) in init_apps.iter_mut() {
-                      match init_app(init_docker.clone(), id, spec).await {
+                      if !spec.load_on_startup {
+                        info!("Skipping {} ({}) at boot (load_on_startup=false).", spec.name, id);
+                        continue;
+                      }
+                      match init_app(init_docker.clone(), id, spec, Some(&init_ctx)).await {
                         Ok(_) => {
                           apps_initialized += 1;
                         }
@@ -125,21 +159,17 @@ pub async fn appd_main(
                           );
                         }
                       }
-
-                      // Update the application state.
-                      init_store
-                        .applications
-                        .lock()
-                        .await
-                        .insert(id.clone(), spec.clone());
                     }
                   }
+                  let total_apps = init_apps.len();
+                  drop(init_apps);
+                  publish_apps_catalog(&init_session, &init_evt_id, &init_store).await;
 
-                  if apps_initialized != init_apps.len() {
+                  if apps_initialized != total_apps {
                     warn!(
                       "Initialized {} apps out of {}!",
                       apps_initialized,
-                      init_apps.len()
+                      total_apps
                     );
                     status_publisher
                       .put("ready:incomplete")
@@ -181,9 +211,6 @@ pub async fn appd_main(
                           error!("Failed to remove application {} ({})!", spec.name.clone(), id.clone());
                         }
                       }
-
-                      // Update the application state.
-                      cleanup_store.applications.lock().await.insert(id.clone(), spec.clone());
                     }
                   }
 

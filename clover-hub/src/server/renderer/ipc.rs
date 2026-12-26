@@ -32,6 +32,7 @@ use tracing::{
 
 use crate::server::renderer::models::SystemUiInputEvent;
 use crate::server::service_evt_id;
+use crate::server::warehouse::auth::ConfirmationRequest;
 
 fn extract_polaris_app_id(key_expr: &str) -> Option<&str> {
   let parts: Vec<&str> = key_expr.split('/').collect();
@@ -44,17 +45,20 @@ fn extract_polaris_app_id(key_expr: &str) -> Option<&str> {
 
 /// Runs the renderer IPC loop, forwarding SystemUI input commands and Polaris tree
 /// updates to the Bevy ECS thread.
-#[instrument(skip(ipc_token, ipc_session, input_tx, polaris_tx))]
+#[instrument(skip(ipc_token, ipc_session, input_tx, polaris_tx, confirmation_tx))]
 pub async fn handle_ipc(
   ipc_token: CancellationToken,
   ipc_session: Arc<zenoh::Session>,
   instance_id: String,
   input_tx: Sender<SystemUiInputEvent>,
   polaris_tx: Sender<PolarisTreeUpdate>,
+  confirmation_tx: Sender<ConfirmationRequest>,
 ) {
   let renderer_evt_id = service_evt_id(&instance_id, "renderer");
+  let warehouse_evt_id = service_evt_id(&instance_id, "warehouse");
   let input_key = format!("{renderer_evt_id}/system-ui/input");
   let polaris_key = format!("{renderer_evt_id}/polaris/*/tree");
+  let confirm_key = format!("{warehouse_evt_id}/confirmations/request");
 
   let input_subscriber = match ipc_session.declare_subscriber(&input_key).await {
     Ok(sub) => sub,
@@ -73,8 +77,9 @@ pub async fn handle_ipc(
   };
 
   let polaris_subscriber = ipc_session.declare_subscriber(&polaris_key).await.ok();
+  let confirm_subscriber = ipc_session.declare_subscriber(&confirm_key).await.ok();
 
-  info!("Renderer IPC listening on {input_key} and {polaris_key}");
+  info!("Renderer IPC listening on {input_key}, {polaris_key}, and {confirm_key}");
 
   loop {
     tokio::select! {
@@ -153,6 +158,26 @@ pub async fn handle_ipc(
             }
             Err(e) => {
               warn!("Invalid PolarisTreeUpdate payload on {}: {e}", sample.key_expr());
+            }
+          }
+        }
+      }
+      confirm_res = async {
+        match &confirm_subscriber {
+          Some(sub) => sub.recv_async().await,
+          None => std::future::pending().await,
+        }
+      } => {
+        if let Ok(sample) = confirm_res {
+          let bytes = sample.payload().to_bytes();
+          match serde_json::from_slice::<ConfirmationRequest>(&bytes) {
+            Ok(req) => {
+              if let Err(e) = confirmation_tx.send(req) {
+                warn!("Failed to forward ConfirmationRequest to Bevy: {e}");
+              }
+            }
+            Err(e) => {
+              warn!("Invalid ConfirmationRequest payload on {confirm_key}: {e}");
             }
           }
         }

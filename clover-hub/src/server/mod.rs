@@ -277,7 +277,7 @@ where
   })
 }
 
-/// Fetches compiled configuration from the Dominant (`@master`) Warehouse node over Zenoh.
+/// Fetches compiled configuration from the Dominant Warehouse node over Zenoh (`@self` instance root).
 pub async fn fetch_master_warehouse_config(
   port: u16,
   master_endpoint: Option<&str>,
@@ -292,25 +292,20 @@ pub async fn fetch_master_warehouse_config(
   .ok()?;
 
   let session = zenoh::open(zenoh_config).await.ok()?;
-  let replies = session
-    .get("com/reboot-codes/clover/hub/@master/warehouse/config")
-    .await
-    .ok()?;
-  let res = tokio::time::timeout(std::time::Duration::from_secs(5), replies.recv_async()).await;
-  let cfg = match res {
-    Ok(Ok(reply)) => reply
-      .result()
-      .ok()
-      .and_then(|s| s.payload().try_to_string().ok())
-      .and_then(|raw| serde_json::from_str::<warehouse::config::models::Config>(&raw).ok()),
-    _ => None,
-  };
+  let cfg = crate::utils::ZenohQueryExt::query_json_timeout::<(), warehouse::config::models::Config>(
+    &session,
+    "com/reboot-codes/clover/hub/@self/warehouse/config",
+    None,
+    Some(std::time::Duration::from_secs(5)),
+  )
+  .await
+  .ok();
   let _ = session.close().await;
   cfg
 }
 
 /// Runs a single CloverHub service standalone (e.g. `clover-hub run modman`),
-/// optionally acting as a Submissive node fetching compiled config from `@master`.
+/// optionally acting as a Submissive node fetching compiled config from the Dominant Warehouse.
 pub async fn run_standalone_service(
   service_name: &str,
   data_dir: &String,
@@ -332,7 +327,7 @@ pub async fn run_standalone_service(
       cfg.data_dir = os_path::OsPath::from(data_dir.clone());
       *warehouse_store.config.lock().await = cfg;
       loaded_from_master = true;
-      info!("Standalone `{service_name}` synced configuration from @master Warehouse.");
+      info!("Standalone `{service_name}` synced configuration from Dominant Warehouse.");
     }
   }
 
@@ -553,6 +548,7 @@ pub async fn server_main(
       let log_handle = tokio::task::spawn(crate::logging::start_zenoh_log_publisher_for_port(
         port,
         instance_id.clone(),
+        Some(primary_api_key.clone()),
         log_token_clone,
       ));
 

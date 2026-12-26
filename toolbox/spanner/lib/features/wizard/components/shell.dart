@@ -13,6 +13,8 @@ import 'package:spanner/features/wizard/screens/part_adoption.dart';
 import 'package:spanner/features/wizard/screens/part_flashing.dart';
 import 'package:spanner/features/wizard/screens/firmware_overview.dart';
 
+// TODO(setup-wizard): Wire wizard steps to Warehouse known modules/apps DB,
+// firmware flashing (`part_flashing`), and multi-node adoption (`part_adoption`).
 enum WizardStep {
   welcome,
   templateSelection,
