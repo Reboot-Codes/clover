@@ -2298,6 +2298,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clover-lsp"
+version = "0.1.0"
+dependencies = [
+ "carbon-composition",
+ "serde",
+ "serde_json",
+ "serde_json_lenient",
+ "tokio",
+]
+
+[[package]]
 name = "cobs"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

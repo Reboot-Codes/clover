@@ -1264,6 +1264,62 @@ impl CloverClient {
       .await
   }
 
+  /// Lists live SensorFusion domain states from `.../sensor_fusion/domains/list`.
+  pub async fn get_sensor_fusion_domains(&self) -> Result<serde_json::Value, CarbonSteelError> {
+    let key = format!(
+      "com/reboot-codes/clover/hub/{}/sensor_fusion/domains/list",
+      self.instance_id
+    );
+    let replies = self
+      .session
+      .get(&key)
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(3), replies.recv_async())
+      .await
+      .map_err(|_| CarbonSteelError::Zenoh("sensor_fusion/domains/list timed out".into()))?
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let sample = reply
+      .into_result()
+      .map_err(|e| CarbonSteelError::Zenoh(format!("{e:?}")))?;
+    let text = sample
+      .payload()
+      .try_to_string()
+      .map_err(|e| CarbonSteelError::Serialization(e.to_string()))?;
+    serde_json::from_str(&text).map_err(|e| CarbonSteelError::Serialization(e.to_string()))
+  }
+
+  /// Enables or disables a live SensorFusion domain via `.../sensor_fusion/domains/toggle`.
+  pub async fn set_sensor_fusion_domain_enabled(
+    &self,
+    domain_id: &str,
+    enabled: bool,
+  ) -> Result<serde_json::Value, CarbonSteelError> {
+    let key = format!(
+      "com/reboot-codes/clover/hub/{}/sensor_fusion/domains/toggle",
+      self.instance_id
+    );
+    let body = serde_json::json!({ "domain_id": domain_id, "enabled": enabled }).to_string();
+    let replies = self
+      .session
+      .get(&key)
+      .payload(body)
+      .await
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(3), replies.recv_async())
+      .await
+      .map_err(|_| CarbonSteelError::Zenoh("sensor_fusion/domains/toggle timed out".into()))?
+      .map_err(|e| CarbonSteelError::Zenoh(e.to_string()))?;
+    let sample = reply
+      .into_result()
+      .map_err(|e| CarbonSteelError::Zenoh(format!("{e:?}")))?;
+    let text = sample
+      .payload()
+      .try_to_string()
+      .map_err(|e| CarbonSteelError::Serialization(e.to_string()))?;
+    serde_json::from_str(&text).map_err(|e| CarbonSteelError::Serialization(e.to_string()))
+  }
+
   /// Lists theme presets from `.../warehouse/config/themes`.
   pub async fn list_themes(&self) -> Result<Vec<crate::models::SystemThemePreset>, CarbonSteelError> {
     self

@@ -11,12 +11,18 @@ use crate::server::{
   modman::{
     components::indicators::models::IndicatorComponent,
     gestures::{
-      command_generator::{evaluate_channel, find_gesture_in_manifests, wildcard_match},
+      command_generator::{
+        evaluate_channel,
+        find_gesture_in_manifests,
+        merge_component_filters,
+        parse_area_selector,
+        wildcard_match,
+      },
       tracks::GesturePlayhead,
     },
     models::components::CloverComponentMeta,
   },
-  warehouse::repos::models::{Manifest, Optional, OptionalStrTHashMap},
+  warehouse::repos::models::{AnimationSpec, Manifest, Optional, OptionalStrTHashMap},
 };
 
 /// Evaluates active gesture tracks targeting an [`IndicatorComponent`].
@@ -57,8 +63,13 @@ pub fn evaluate_indicator(
       for (_archetype_pattern, archetype_target) in archetypes {
         if let OptionalStrTHashMap::Some(ref targets) = archetype_target.targets {
           for (area_pattern, area_target) in targets {
-            if wildcard_match(area_pattern, &meta.location) {
+            let (loc_pattern, inline_types) = parse_area_selector(area_pattern);
+            if wildcard_match(loc_pattern, &meta.location) {
               if let Optional::Some(ref anim) = area_target.animation {
+                let filters = merge_component_filters(&inline_types, &area_target.filter);
+                if !matches_indicator_filter(&filters, meta, anim) {
+                  continue;
+                }
                 let elapsed = playhead.elapsed.as_secs_f64();
                 let blend_intensity = playhead.intensity.clamp(0.0, 1.0);
 
@@ -138,6 +149,66 @@ pub fn evaluate_indicator(
   } else {
     None
   }
+}
+
+fn matches_indicator_filter(
+  filters: &[String],
+  meta: &CloverComponentMeta,
+  anim: &AnimationSpec,
+) -> bool {
+  if filters.is_empty() {
+    return true;
+  }
+
+  let first_kf = match anim.keyframes {
+    Some(serde_json::Value::Array(ref arr)) => arr.first(),
+    _ => None,
+  };
+  let has_params = !meta.base_gesture_parameters.is_empty();
+
+  filters.iter().any(|f| match f.as_str() {
+    "indicator" | "indicators" => true,
+    "neopixels" | "neopixel" => {
+      if has_params {
+        meta.base_gesture_parameters.contains_key("neopixels")
+          || meta.base_gesture_parameters.contains_key("led_count")
+      } else {
+        meta.location.to_ascii_lowercase().contains("neopixel")
+          || first_kf.is_some_and(|kf| {
+            kf.get("fill_mode").is_some()
+              || kf.get("gamut").is_some()
+              || kf.get("count").is_some()
+          })
+      }
+    }
+    "rgb" => {
+      if has_params {
+        meta.base_gesture_parameters.contains_key("r")
+          || meta.base_gesture_parameters.contains_key("rgb")
+      } else {
+        first_kf.is_some_and(|kf| {
+          kf.get("r").is_some() || kf.get("g").is_some() || kf.get("b").is_some()
+        })
+      }
+    }
+    "dimmer" => {
+      if has_params {
+        meta.base_gesture_parameters.contains_key("brightness")
+          || meta.base_gesture_parameters.contains_key("dimmer")
+      } else {
+        first_kf.is_some_and(|kf| kf.get("brightness").is_some())
+      }
+    }
+    "binary" => {
+      if has_params {
+        meta.base_gesture_parameters.contains_key("state")
+          || meta.base_gesture_parameters.contains_key("binary")
+      } else {
+        first_kf.is_some_and(|kf| kf.get("state").is_some())
+      }
+    }
+    _ => false,
+  })
 }
 
 #[cfg(test)]
@@ -334,6 +405,105 @@ mod tests {
     assert_eq!(
       result_bin.unwrap().0,
       ComponentTarget::IndicatorBinary(true)
+    );
+  }
+
+  #[test]
+  fn test_component_type_area_filters() {
+    use crate::server::modman::models::gestures::GestureParameters;
+
+    let comp = IndicatorComponent {
+      gesture_config: None,
+      connection: ConnectionType::ModManProxy,
+    };
+
+    let mut params = HashMap::new();
+    params.insert(
+      "state".to_string(),
+      GestureParameters {
+        min: 0.0,
+        max: 1.0,
+        multiplier: 1.0,
+        offset: 0.0,
+      },
+    );
+    let binary_meta = CloverComponentMeta {
+      name: "Status LED".to_string(),
+      critical: false,
+      location: "torso.head.status_led".to_string(),
+      base_gesture_parameters: params,
+      internal: false,
+    };
+
+    let mut repos = HashMap::new();
+    repos.insert(
+      "test".to_string(),
+      dummy_manifest(
+        "rave",
+        "torso.**#neopixels",
+        serde_json::json!([{ "r": 255.0, "g": 0.0, "b": 128.0 }]),
+      ),
+    );
+
+    let mut playheads = HashMap::new();
+    playheads.insert(
+      "rave".to_string(),
+      GesturePlayhead {
+        elapsed: Duration::from_millis(0),
+        intensity: 1.0,
+        speed: 1.0,
+        background: false,
+        epoch: 1,
+        last_dispatched_targets: HashMap::new(),
+      },
+    );
+    let active = vec![("rave".to_string(), false)];
+    let mut completed = Vec::new();
+
+    // Binary status LED in `torso.head.status_led` should NOT match `torso.**#neopixels`
+    assert!(evaluate_indicator(
+      &comp,
+      &binary_meta,
+      &playheads,
+      &active,
+      &repos,
+      "default",
+      &mut completed
+    )
+    .is_none());
+
+    // Component with `neopixels` parameter SHOULD match `torso.**#neopixels`
+    let mut neo_params = HashMap::new();
+    neo_params.insert(
+      "neopixels".to_string(),
+      GestureParameters {
+        min: 0.0,
+        max: 1.0,
+        multiplier: 1.0,
+        offset: 0.0,
+      },
+    );
+    let neo_meta = CloverComponentMeta {
+      name: "Head Strip".to_string(),
+      critical: false,
+      location: "torso.head.led_strip".to_string(),
+      base_gesture_parameters: neo_params,
+      internal: false,
+    };
+
+    assert_eq!(
+      evaluate_indicator(
+        &comp,
+        &neo_meta,
+        &playheads,
+        &active,
+        &repos,
+        "default",
+        &mut completed
+      )
+      .unwrap()
+      .0,
+      ComponentTarget::IndicatorRGB(255, 0, 128)
     );
   }
 }

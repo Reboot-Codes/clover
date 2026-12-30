@@ -1,0 +1,10 @@
+id = "clover-lsp"
+name = "Clover Manifests"
+version = "0.1.0"
+schema_version = 1
+authors = ["Reboot-Codes"]
+description = "LSP support for Clover *.clover.json manifests and gesture packs"
+
+[language_servers.clover-lsp]
+name = "clover-lsp"
+languages = ["JSON", "JSONC"]

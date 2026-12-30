@@ -34,6 +34,8 @@ use tracing::warn;
 
 use crate::server::warehouse::repos::models::{
   AnimationSpec,
+  ArchetypeSpec,
+  AreaFilterSpec,
   DynamicGestureSpec,
   GestureSpec,
   Manifest,
@@ -42,26 +44,170 @@ use crate::server::warehouse::repos::models::{
   OptionalString,
 };
 
-/// Evaluates if a body location or archetype string matches a wildcard pattern.
+/// Evaluates if a body location or archetype string matches a dot-segment glob pattern.
 ///
 /// Supported patterns:
-/// - `*`: Matches any target string unconditionally.
-/// - `prefix*`: Matches any target string beginning with `prefix`.
-/// - `exact`: Matches target string if identical.
-///
-/// # Examples
-/// ```rust,ignore
-/// assert!(wildcard_match("head.eyes.*", "head.eyes.right"));
-/// assert!(!wildcard_match("head.ears.*", "head.eyes.right"));
-/// ```
+/// - `*`: Standalone `*` matches any target string unconditionally.
+/// - `**`: Matches zero or more dot-separated segments (e.g. `torso.**` matches `torso`, `torso.head`, `torso.head.led1`).
+/// - Segment `*`: Matches any substring within a single segment (e.g. `torso.*.led*` matches `torso.head.led_strip`).
 pub fn wildcard_match(pattern: &str, target: &str) -> bool {
   if pattern == "*" || pattern == target {
     return true;
   }
-  if let Some(prefix) = pattern.strip_suffix('*') {
-    return target.starts_with(prefix);
+  let pat_segs: Vec<&str> = pattern.split('.').collect();
+  let tgt_segs: Vec<&str> = target.split('.').collect();
+  match_segments(&pat_segs, &tgt_segs)
+}
+
+fn match_segments(pat: &[&str], tgt: &[&str]) -> bool {
+  match (pat.first(), tgt.first()) {
+    (None, None) => true,
+    (Some(&"**"), _) => {
+      // `**` matches 0 segments or consumes 1+ target segments
+      match_segments(&pat[1..], tgt) || (!tgt.is_empty() && match_segments(pat, &tgt[1..]))
+    }
+    (Some(&p), Some(&t)) => segment_glob_match(p, t) && match_segments(&pat[1..], &tgt[1..]),
+    _ => false,
   }
-  false
+}
+
+fn segment_glob_match(pat: &str, tgt: &str) -> bool {
+  if pat == "*" || pat == tgt {
+    return true;
+  }
+  let p: Vec<u8> = pat.bytes().collect();
+  let t: Vec<u8> = tgt.bytes().collect();
+  let (mut pi, mut ti) = (0usize, 0usize);
+  let (mut star_pi, mut star_ti) = (None, 0usize);
+
+  while ti < t.len() {
+    if pi < p.len() && p[pi] == t[ti] {
+      pi += 1;
+      ti += 1;
+    } else if pi < p.len() && p[pi] == b'*' {
+      star_pi = Some(pi);
+      star_ti = ti;
+      pi += 1;
+    } else if let Some(sp) = star_pi {
+      pi = sp + 1;
+      star_ti += 1;
+      ti = star_ti;
+    } else {
+      return false;
+    }
+  }
+  while pi < p.len() && p[pi] == b'*' {
+    pi += 1;
+  }
+  pi == p.len()
+}
+
+/// Splits an area target key such as `"torso.**#neopixels,rgb"` into
+/// `("torso.**", vec!["neopixels", "rgb"])`.
+pub fn parse_area_selector(area_key: &str) -> (&str, Vec<&str>) {
+  if let Some((loc, filter_part)) = area_key.split_once('#') {
+    let types = filter_part
+      .split(',')
+      .map(|s| s.trim())
+      .filter(|s| !s.is_empty())
+      .collect();
+    (loc, types)
+  } else {
+    (area_key, Vec::new())
+  }
+}
+
+/// Combines inline `#type` selector tags and `@filter.types` into a normalized lowercase list.
+pub fn merge_component_filters(inline_types: &[&str], filter: &Optional<AreaFilterSpec>) -> Vec<String> {
+  let mut out: Vec<String> = inline_types.iter().map(|s| s.to_ascii_lowercase()).collect();
+  if let Optional::Some(ref f) = filter {
+    for t in &f.types {
+      let lower = t.trim().to_ascii_lowercase();
+      if !lower.is_empty() && !out.contains(&lower) {
+        out.push(lower);
+      }
+    }
+  }
+  out
+}
+
+/// Collects and flattens all valid area paths for `archetype_id` across loaded manifests,
+/// resolving `extends` chains (cycle-safe, max depth 8).
+pub fn collect_archetype_areas(repos: &HashMap<String, Manifest>, archetype_id: &str) -> Vec<String> {
+  let mut visited = std::collections::HashSet::new();
+  let mut out = Vec::new();
+  collect_archetype_areas_recursive(repos, archetype_id, &mut visited, 0, &mut out);
+  out
+}
+
+fn find_archetype_in_manifests<'a>(
+  repos: &'a HashMap<String, Manifest>,
+  archetype_id: &str,
+) -> Option<&'a ArchetypeSpec> {
+  let normalized = if let Some(rest) = archetype_id.strip_prefix("@core.") {
+    format!("com.reboot-codes.clover.CORE.{rest}")
+  } else {
+    archetype_id.to_string()
+  };
+
+  for manifest in repos.values() {
+    if let Optional::Some(ref dir) = manifest.directory {
+      if let OptionalStrTHashMap::Some(ref archetypes) = dir.archetypes {
+        if let Some(spec) = archetypes.get(&normalized) {
+          return Some(spec);
+        }
+        for (k, spec) in archetypes {
+          if k.eq_ignore_ascii_case(&normalized) {
+            return Some(spec);
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
+fn collect_archetype_areas_recursive(
+  repos: &HashMap<String, Manifest>,
+  archetype_id: &str,
+  visited: &mut std::collections::HashSet<String>,
+  depth: usize,
+  out: &mut Vec<String>,
+) {
+  if depth >= 8 || !visited.insert(archetype_id.to_ascii_lowercase()) {
+    return;
+  }
+  let Some(spec) = find_archetype_in_manifests(repos, archetype_id) else {
+    return;
+  };
+  if let OptionalString::Some(ref parent_id) = spec.extends {
+    collect_archetype_areas_recursive(repos, parent_id, visited, depth + 1, out);
+  }
+  if let Some(serde_json::Value::Object(ref areas_obj)) = spec.areas {
+    flatten_area_json("", areas_obj, out);
+  }
+}
+
+fn flatten_area_json(
+  prefix: &str,
+  obj: &serde_json::Map<String, serde_json::Value>,
+  out: &mut Vec<String>,
+) {
+  for (key, val) in obj {
+    let path = if prefix.is_empty() {
+      key.clone()
+    } else {
+      format!("{prefix}.{key}")
+    };
+    if !out.contains(&path) {
+      out.push(path.clone());
+    }
+    if let Some(child) = val.as_object() {
+      if !child.is_empty() {
+        flatten_area_json(&path, child, out);
+      }
+    }
+  }
 }
 
 /// Searches the compiled manifests in Warehouse for a matching dynamic gesture specification.
@@ -398,6 +544,59 @@ mod tests {
     assert!(wildcard_match("head.eyes.right", "head.eyes.right"));
     assert!(!wildcard_match("head.ears.*", "head.eyes.right"));
     assert!(!wildcard_match("head.eyes.left", "head.eyes.right"));
+    // Multi-segment `**` and mid-pattern `*`
+    assert!(wildcard_match("torso.**", "torso"));
+    assert!(wildcard_match("torso.**", "torso.head.face.eyes.left"));
+    assert!(!wildcard_match("torso.**", "legs.left.thigh"));
+    assert!(wildcard_match("torso.*.led*", "torso.head.led_strip_1"));
+    assert!(!wildcard_match("torso.*.led*", "torso.head.face.led_strip_1"));
+    assert!(wildcard_match("**.led*", "torso.head.face.led_1"));
+  }
+
+  #[test]
+  fn test_parse_area_selector_and_collect_archetype_areas() {
+    let (loc, types) = parse_area_selector("torso.**#neopixels, rgb");
+    assert_eq!(loc, "torso.**");
+    assert_eq!(types, vec!["neopixels", "rgb"]);
+
+    let core_manifest: Manifest = serde_json::from_value(json!({
+      "version": "1.0.0",
+      "directory": {
+        "archetypes": {
+          "com.reboot-codes.clover.CORE.humanoid": {
+            "name": "Humanoid",
+            "areas": {
+              "torso": { "head": { "neck": {} } }
+            }
+          }
+        }
+      }
+    }))
+    .expect("valid core manifest");
+
+    let custom_manifest: Manifest = serde_json::from_value(json!({
+      "version": "1.0.0",
+      "directory": {
+        "archetypes": {
+          "com.reboot-codes.f1tz.canine": {
+            "name": "Canine",
+            "extends": "@core.humanoid",
+            "areas": {
+              "pelvis": { "tail": { "tip": {} } }
+            }
+          }
+        }
+      }
+    }))
+    .expect("valid custom manifest");
+
+    let mut repos = HashMap::new();
+    repos.insert("core".to_string(), core_manifest);
+    repos.insert("f1tz".to_string(), custom_manifest);
+
+    let areas = collect_archetype_areas(&repos, "com.reboot-codes.f1tz.canine");
+    assert!(areas.contains(&"torso.head.neck".to_string()));
+    assert!(areas.contains(&"pelvis.tail.tip".to_string()));
   }
 
   #[test]

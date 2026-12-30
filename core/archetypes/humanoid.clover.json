@@ -1,0 +1,136 @@
+{
+  "name": "Humanoid",
+  "areas": {
+    "torso": {
+      "core": {
+        "back": {
+          "spine": {
+            "upper": {},
+            "middle": {},
+            "bottom": {}
+          }
+        },
+        "front": {}
+      },
+      "chest": {
+        "front": {
+          "right": {},
+          "center": {},
+          "left": {}
+        },
+        "back": {
+          "right": {},
+          "center": {},
+          "left": {}
+        }
+      },
+      "arms": {
+        "right": {
+          "shoulder": {},
+          "biceps": {},
+          "forearm": {},
+          "hand": {
+            "fingers": {
+              "thumb": {},
+              "index": {},
+              "middle": {},
+              "ring": {},
+              "pinky": {}
+            }
+          }
+        },
+        "left": {
+          "shoulder": {},
+          "biceps": {},
+          "forearm": {},
+          "hand": {
+            "fingers": {
+              "thumb": {},
+              "index": {},
+              "middle": {},
+              "ring": {},
+              "pinky": {}
+            }
+          }
+        }
+      },
+      "head": {
+        "neck": {},
+        "face": {
+          "jaw": {},
+          "mouth": {},
+          "nose": {},
+          "eyes": {
+            "right": {
+              "eye": {},
+              "eyelids": {
+                "upper": {},
+                "lower": {}
+              },
+              "eyebrow": {}
+            },
+            "left": {
+              "eye": {},
+              "eyelids": {
+                "upper": {},
+                "lower": {}
+              },
+              "eyebrow": {}
+            }
+          }
+        },
+        "ears": {
+          "right": {},
+          "left": {}
+        },
+        "top": {},
+        "back": {}
+      }
+    },
+    "pelvis": {
+      "waist": {
+        "left": {},
+        "right": {},
+        "upper": {},
+        "lower": {}
+      },
+      "front": {
+        "upper": {},
+        "lower": {}
+      },
+      "bottom": {},
+      "rear": {
+        "right": {},
+        "left": {}
+      }
+    },
+    "legs": {
+      "right": {
+        "thigh": {},
+        "shin": {},
+        "foot": {
+          "toes": {
+            "hallux": {},
+            "index": {},
+            "middle": {},
+            "ring": {},
+            "pinky": {}
+          }
+        }
+      },
+      "left": {
+        "thigh": {},
+        "shin": {},
+        "foot": {
+          "toes": {
+            "hallux": {},
+            "index": {},
+            "middle": {},
+            "ring": {},
+            "pinky": {}
+          }
+        }
+      }
+    }
+  }
+}

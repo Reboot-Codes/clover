@@ -44,6 +44,12 @@ pub enum AlertPayload {
   /// Audio / Acoustic detection: peak SPL or wake-word pulse
   AcousticPeak { peak_level_db: u8 },
 
+  /// 3-axis accelerometer reading in milli-g (`mg`, 1000 = 1g)
+  Accel3Axis { x_mg: i16, y_mg: i16, z_mg: i16 },
+
+  /// 3-axis gyroscope reading in tenths of a degree per second (`0.1 deg/s`)
+  Gyro3Axis { x_tdps: i16, y_tdps: i16, z_tdps: i16 },
+
   /// Custom/Generic raw payload (tag + arbitrary 3-byte data)
   Raw { tag: u8, data: [u8; 3] },
 }

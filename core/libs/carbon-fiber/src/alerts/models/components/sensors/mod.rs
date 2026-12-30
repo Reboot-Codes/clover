@@ -1,5 +1,7 @@
 use embedded_hal::digital::InputPin;
 
+pub mod mpu6050;
+
 use crate::{
   alerts::models::components::AlertPayload,
   alerts::module::components::AlertComponentPipeline,

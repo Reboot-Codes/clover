@@ -21,6 +21,61 @@ use super::{
 /// Height in logical pixels reserved for the Status Bar on compact `internal: true` displays.
 pub const STATUS_BAR_HEIGHT: f32 = 16.0;
 
+/// Computes pixels-per-inch from pixel resolution and physical [`DisplaySize`] (in cm).
+pub fn compute_display_ppi(
+  width_px: u32,
+  height_px: u32,
+  size: &crate::server::modman::components::video::displays::models::DisplaySize,
+) -> Option<f32> {
+  const CM_PER_INCH: f64 = 2.54;
+  let ppi_x = size
+    .width
+    .filter(|&w| w > 0.0)
+    .map(|w_cm| width_px as f64 / (w_cm / CM_PER_INCH));
+  let ppi_y = size
+    .height
+    .filter(|&h| h > 0.0)
+    .map(|h_cm| height_px as f64 / (h_cm / CM_PER_INCH));
+  match (ppi_x, ppi_y) {
+    (Some(x), Some(y)) => Some(((x + y) * 0.5) as f32),
+    (Some(x), None) => Some(x as f32),
+    (None, Some(y)) => Some(y as f32),
+    (None, None) => None,
+  }
+}
+
+/// Returns the status bar height appropriate for a display's dimensions and optional PPI.
+pub fn status_bar_height_for_display_ppi(width: f32, height: f32, ppi: Option<f32>) -> f32 {
+  let compact = width <= 320.0 || height <= 240.0;
+  if let Some(ppi_val) = ppi.filter(|&p| p > 0.0) {
+    let scale = (ppi_val / 96.0).clamp(0.75, 3.0);
+    if compact {
+      (12.0 * scale).clamp(10.0, 22.0)
+    } else {
+      (20.0 * scale).clamp(18.0, 36.0)
+    }
+  } else {
+    status_bar_height_for_display(width, height)
+  }
+}
+
+/// Returns the status bar font size (kept slightly smaller than primary text) for a display's dimensions and optional PPI.
+pub fn status_bar_font_size_for_display_ppi(width: f32, height: f32, ppi: Option<f32>) -> f32 {
+  let compact = width <= 320.0 || height <= 240.0;
+  if let Some(ppi_val) = ppi.filter(|&p| p > 0.0) {
+    let scale = (ppi_val / 96.0).clamp(0.75, 3.0);
+    if compact {
+      (7.5 * scale).clamp(7.0, 13.0)
+    } else {
+      (11.0 * scale).clamp(10.0, 18.0)
+    }
+  } else if compact {
+    8.0
+  } else {
+    13.0
+  }
+}
+
 /// Returns the status bar height appropriate for a display's dimensions.
 pub fn status_bar_height_for_display(width: f32, height: f32) -> f32 {
   if width <= 320.0 || height <= 240.0 {
@@ -142,6 +197,7 @@ pub struct ContentViewport {
   pub width: f32,
   pub height: f32,
   pub internal: bool,
+  pub ppi: Option<f32>,
 }
 
 impl ContentViewport {
@@ -149,10 +205,15 @@ impl ContentViewport {
   ///
   /// Internal displays reserve the status bar at the top; external displays get full bounds.
   pub fn compute(width: u32, height: u32, internal: bool) -> Self {
+    Self::compute_with_ppi(width, height, internal, None)
+  }
+
+  /// Computes the drawable [`ContentViewport`] using an explicit display `ppi` for status bar scaling.
+  pub fn compute_with_ppi(width: u32, height: u32, internal: bool, ppi: Option<f32>) -> Self {
     let w = width as f32;
     let h = height as f32;
     if internal {
-      let bar_h = status_bar_height_for_display(w, h);
+      let bar_h = status_bar_height_for_display_ppi(w, h, ppi);
       let top_inset = bar_h.min((h * 0.3).max(0.0));
       Self {
         x: 0.0,
@@ -160,6 +221,7 @@ impl ContentViewport {
         width: w,
         height: (h - top_inset).max(0.0),
         internal: true,
+        ppi,
       }
     } else {
       Self {
@@ -168,6 +230,7 @@ impl ContentViewport {
         width: w,
         height: h,
         internal: false,
+        ppi,
       }
     }
   }

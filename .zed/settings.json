@@ -18,6 +18,9 @@
     }
   },
   "languages": {
+    "JSONC": {
+      "language_servers": ["clover-lsp"]
+    },
     "TypeScript": {
       "language_servers": [
         "deno",
@@ -31,6 +34,6 @@
   "file_types": {
     "JSONC": [
       "**/*.clover.jsonc"
-    ]
+    ],
   }
 }

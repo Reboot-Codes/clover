@@ -131,9 +131,13 @@ pub struct RequiredString(pub String);
 /// Root `.clover.json` / `.clover.jsonc` manifest specification.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ManifestSpec {
+  /// Human-readable display name for this repository or manifest.
   pub name: Option<String>,
+  /// Semantic version of the manifest schema/package (e.g. `"1.0.0"`).
   pub version: String,
+  /// Reverse-FQDN base prefix expanded wherever `@base` is used (e.g. `"com.reboot-codes.clover.CORE"`).
   pub base: Option<String>,
+  /// Directory of modules, applications, and gesture packs exposed by this repository.
   #[serde(default)]
   pub directory: OptionalSingleManifestSpecEntry<RawDirectorySpec>,
 }
@@ -141,21 +145,45 @@ pub struct ManifestSpec {
 /// Directory section listing modules, applications, and gesture packs in a repository manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RawDirectorySpec {
+  /// Map of module IDs to module specifications (or `@import` directive).
   #[serde(default)]
   pub modules: OptionalListManifestSpecEntry<RawModuleSpec>,
+  /// Map of application IDs to application specifications (or `@import` directive).
   #[serde(default)]
   pub applications: OptionalListManifestSpecEntry<RawApplicationSpec>,
+  /// Map of gesture pack IDs to gesture pack specifications (or `@import` directive).
   #[cfg(feature = "core")]
   #[serde(rename = "gesture-packs", default)]
   pub gesture_packs: OptionalListManifestSpecEntry<RawGesturePackSpec>,
+  /// Map of body archetype IDs (e.g. `@base.humanoid`) to area hierarchy specifications (or `@import` directive).
+  #[cfg(feature = "core")]
+  #[serde(default)]
+  pub archetypes: OptionalListManifestSpecEntry<RawArchetypeSpec>,
+}
+
+/// Body archetype and area hierarchy specification (e.g. `humanoid`, `quadruped`, wireless props).
+#[cfg(feature = "core")]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RawArchetypeSpec {
+  /// Human-readable display name for this body archetype.
+  pub name: Option<String>,
+  /// Optional parent archetype ID (e.g. `@core.humanoid`) to inherit and extend areas from.
+  #[serde(default)]
+  pub extends: Option<String>,
+  /// Nested tree of valid body area identifiers (e.g. `{ "torso": { "head": {} } }`).
+  #[serde(default)]
+  pub areas: Option<serde_json::Value>,
 }
 
 /// Hardware or software module entry in a manifest directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawModuleSpec {
+  /// Human-readable display name for this module.
   pub name: Option<String>,
+  /// Body location RFQDN/area path (e.g. `"torso.head.face.eyes"`).
   #[serde(default)]
   pub location: Option<String>,
+  /// Whether this module is internal to the user (used for privacy/HUD rules).
   #[serde(default)]
   pub internal: OptionalSingleManifestSpecEntry<bool>,
 }
@@ -163,10 +191,14 @@ pub struct RawModuleSpec {
 /// Containerized or native application entry in a manifest directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawApplicationSpec {
+  /// Human-readable application name shown in Spanner and AppD.
   pub name: String,
+  /// Semantic version of the application (e.g. `"1.0.0"`).
   pub version: String,
+  /// Map of intent/URL handler keys to target handlers or permissions.
   #[serde(default)]
   pub intents: OptionalStringListManifestSpecEntry,
+  /// Map of container names to container build/interface specifications.
   #[serde(default)]
   pub containers: OptionalListManifestSpecEntry<RawContainerSpec>,
 }
@@ -174,8 +206,10 @@ pub struct RawApplicationSpec {
 /// Container specification inside an application entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawContainerSpec {
+  /// Whether this container exposes a user-facing UI/SystemUI interface.
   #[serde(default)]
   pub interface: OptionalSingleManifestSpecEntry<bool>,
+  /// Container image or git build configuration.
   #[serde(default)]
   pub build: OptionalSingleManifestSpecEntry<RawBuildConfig>,
 }
@@ -203,9 +237,12 @@ pub struct RawRepoCreds {
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawGesturePackSpec {
+  /// Human-readable name for this gesture pack.
   pub name: Option<String>,
+  /// Short description of this gesture pack shown in Spanner.
   #[serde(default)]
   pub description: Option<String>,
+  /// Map of gesture IDs (e.g. `@base.neutral`) to gesture definitions or `@import` directives.
   #[serde(default)]
   pub gestures: OptionalListManifestSpecEntry<RawGestureSpec>,
 }
@@ -223,6 +260,7 @@ pub enum RawGestureSpec {
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawStaticGestureSpec {
+  /// URL pointing to the static gesture asset.
   #[serde(rename = "static-url")]
   pub static_url: String,
 }
@@ -231,7 +269,12 @@ pub struct RawStaticGestureSpec {
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RawDynamicGestureSpec {
+  /// Human-readable gesture name shown in Spanner and SystemUI.
   pub name: Option<String>,
+  /// Optional parent gesture ID (e.g. `@core.neutral` or `@base.idle`) to inherit and override `configs` from.
+  #[serde(default)]
+  pub extends: Option<String>,
+  /// Per-archetype target configurations (e.g. `"*"` or `"com.reboot-codes.clover.CORE.humanoid"`).
   #[serde(default)]
   pub configs: OptionalListManifestSpecEntry<RawArchetypeTargetSpec>,
 }
@@ -240,28 +283,46 @@ pub struct RawDynamicGestureSpec {
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RawArchetypeTargetSpec {
+  /// Map of body area glob patterns (e.g. `"torso.head.face.eyes.*"`, `"torso.**"`) to animations.
   #[serde(default)]
   pub targets: OptionalListManifestSpecEntry<RawAreaTargetSpec>,
+}
+
+/// Component-type filter for an area target (`types`: e.g. `["neopixels", "rgb"]`).
+#[cfg(feature = "core")]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RawAreaFilterSpec {
+  /// Component type/subtype tags allowed to receive this area's animation.
+  #[serde(default)]
+  pub types: Vec<String>,
 }
 
 /// Body area animation target inside an archetype configuration.
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RawAreaTargetSpec {
+  /// Keyframe or static animation specification for components matching this area target.
   #[serde(rename = "@animation", default)]
   pub animation: OptionalSingleManifestSpecEntry<RawAnimationSpec>,
+  /// Optional component-type filter restricting which components in this area receive the animation.
+  #[serde(rename = "@filter", default)]
+  pub filter: OptionalSingleManifestSpecEntry<RawAreaFilterSpec>,
 }
 
 /// Keyframe animation parameters (`type`, `curve`, `duration`, `keyframes`).
 #[cfg(feature = "core")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RawAnimationSpec {
+  /// Playback mode: `"once"`, `"loop"`, `"bounce"`, or `"static"`.
   #[serde(rename = "type", default)]
   pub anim_type: Option<String>,
+  /// Easing curve: `"linear"`, `"ease_in"`, `"ease_out"`, or `"ease_in_out"`.
   #[serde(default)]
   pub curve: Option<String>,
+  /// Total duration of one animation cycle in milliseconds.
   #[serde(default)]
   pub duration: Option<f64>,
+  /// Array of keyframe objects (`r`, `g`, `b`, `brightness`, `fill_mode`, `x`..`w`) or static gamut config.
   #[serde(default)]
   pub keyframes: Option<serde_json::Value>,
 }

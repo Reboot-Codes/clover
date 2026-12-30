@@ -6,7 +6,8 @@ use bevy::ui::UiTargetCamera;
 use crate::server::renderer::system_ui::systems::displays::DisplayCamera;
 
 use super::models::{
-  status_bar_height_for_display,
+  status_bar_font_size_for_display_ppi,
+  status_bar_height_for_display_ppi,
   ConfirmationQueueState,
   ContentViewport,
   FocusState,
@@ -57,13 +58,15 @@ pub fn sync_internal_display_chrome(
     }
 
     let is_compact = viewport.width <= 320.0 || viewport.height <= 240.0;
-    let bar_height = status_bar_height_for_display(viewport.width, viewport.height);
+    let bar_height = status_bar_height_for_display_ppi(viewport.width, viewport.height, viewport.ppi);
     let (font_handle, font_smoothing) = fonts
       .as_ref()
       .map(|f| f.text_style_for_viewport(viewport))
       .unwrap_or((Handle::default(), bevy::text::FontSmoothing::None));
-    let status_font_size = if is_compact { 8.0 } else { 15.0 };
+    let status_font_size =
+      status_bar_font_size_for_display_ppi(viewport.width, viewport.height, viewport.ppi);
     let launcher_font_size = if is_compact { 8.0 } else { 18.0 };
+    let bar_pad_x = (bar_height * 0.28).clamp(3.0, 12.0);
 
     commands
       .spawn((
@@ -86,7 +89,7 @@ pub fn sync_internal_display_chrome(
             Node {
               width: Val::Percent(100.0),
               height: Val::Px(bar_height),
-              padding: UiRect::horizontal(Val::Px(if is_compact { 4.0 } else { 10.0 })),
+              padding: UiRect::horizontal(Val::Px(bar_pad_x)),
               align_items: AlignItems::Center,
               ..default()
             },

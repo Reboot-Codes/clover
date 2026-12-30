@@ -58,11 +58,14 @@ pub use models::{
 };
 pub use polaris_host::{
   handle_polaris_app_input,
-  handle_sensor_fusion_plugin_input,
   reconcile_polaris_surfaces,
-  sync_sensor_fusion_polaris_surface,
   PolarisSurfaces,
   PolarisViewportHost,
+};
+#[cfg(feature = "sensor_fusion")]
+pub use polaris_host::{
+  handle_sensor_fusion_plugin_input,
+  sync_sensor_fusion_polaris_surface,
 };
 pub use stream::{
   pump_polaris_streams,
@@ -101,5 +104,28 @@ mod tests {
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].label(), "SensorFusion");
     assert_eq!(entries[1].label(), "Doom");
+  }
+
+  #[test]
+  fn test_status_bar_ppi_scaling() {
+    use crate::server::modman::components::video::displays::models::DisplaySize;
+    // 128x64 OLED ~ 2.4cm wide -> ~135 PPI
+    let ppi = models::compute_display_ppi(
+      128,
+      64,
+      &DisplaySize {
+        width: Some(2.4),
+        height: Some(1.2),
+      },
+    )
+    .expect("ppi should compute");
+    assert!((ppi - 135.46).abs() < 1.0);
+
+    let vp = ContentViewport::compute_with_ppi(128, 64, true, Some(ppi));
+    assert_eq!(vp.ppi, Some(ppi));
+    let bar_h = models::status_bar_height_for_display_ppi(128.0, 64.0, Some(ppi));
+    let font_sz = models::status_bar_font_size_for_display_ppi(128.0, 64.0, Some(ppi));
+    assert!(bar_h > font_sz);
+    assert!(font_sz >= 7.0 && font_sz < 13.0);
   }
 }

@@ -6,6 +6,9 @@
 
 use bevy::prelude::*;
 
+#[cfg(feature = "sensor_fusion")]
+pub mod sensor_fusion;
+
 use crate::server::renderer::system_ui::view_manager::{
   PluginDescriptor,
   PluginRegistry,
@@ -76,16 +79,5 @@ impl SystemPluginAppExt for App {
       .get_resource_or_init::<PluginRegistry>();
     registry.register_descriptor(desc.into());
     self
-  }
-}
-
-impl SystemPlugin for sensor_fusion::SensorFusion {
-  fn descriptor(&self) -> SystemPluginDescriptor {
-    SystemPluginDescriptor {
-      id: sensor_fusion::SENSOR_FUSION_PLUGIN_ID,
-      name: "SensorFusion",
-      supports_external_displays: true,
-      supports_internal_displays: true,
-    }
   }
 }

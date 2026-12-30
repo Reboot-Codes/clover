@@ -4,10 +4,11 @@ version = "1.0.0"
 edition = "2021"
 
 [features]
-default = ["core", "compositor", "can"]
+default = ["core", "compositor", "can", "sensor_fusion"]
 
 # Usage specific features
 core = []
+sensor_fusion = ["dep:sensor_fusion"]
 
 # Memory Profiler
 dhat-heap = ["dep:dhat"]
@@ -94,7 +95,7 @@ sqlx = { workspace = true }
 # SystemUI
 bevy = { workspace = true }
 turbojpeg = { version = "1.3", default-features = false, features = ["pkg-config"] }
-sensor_fusion = { workspace = true }
+sensor_fusion = { workspace = true, optional = true }
 
 # Busses & Shared Schemas
 carbon-composition = { workspace = true }

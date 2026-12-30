@@ -183,6 +183,7 @@ impl Default for ModManConfig {
             },
             CloverComponent::SensorComponent(SensorComponent {
               connection: SensorConnectionType::Simulated,
+              orientation: None,
             }),
           ),
         );

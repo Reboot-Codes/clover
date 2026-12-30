@@ -69,10 +69,12 @@ pub fn handle_polaris_app_input(
 }
 
 /// Synchronizes `SensorFusion`'s internal `Polaris` status & tuning surface whenever [`sensor_fusion::FusionState`] changes.
+#[cfg(feature = "sensor_fusion")]
 pub fn sync_sensor_fusion_polaris_surface(
-  fusion_state: Option<Res<sensor_fusion::FusionState>>,
+  fusion_state: Option<Res<crate::server::renderer::system_ui::plugins::sensor_fusion::FusionState>>,
   mut surfaces: ResMut<PolarisSurfaces>,
 ) {
+  use crate::server::renderer::system_ui::plugins::sensor_fusion;
   let Some(state) = fusion_state else {
     return;
   };
@@ -90,12 +92,14 @@ pub fn sync_sensor_fusion_polaris_surface(
 }
 
 /// Routes [`PluginInputEvent`]s for `SensorFusion` into its `Polaris` tuning surface and dispatches resulting gesture/state updates.
+#[cfg(feature = "sensor_fusion")]
 pub fn handle_sensor_fusion_plugin_input(
   mut surfaces: ResMut<PolarisSurfaces>,
   mut plugin_events: EventReader<PluginInputEvent>,
-  mut fusion_state: Option<ResMut<sensor_fusion::FusionState>>,
-  bridge: Option<Res<sensor_fusion::SensorFusionZenohBridge>>,
+  mut fusion_state: Option<ResMut<crate::server::renderer::system_ui::plugins::sensor_fusion::FusionState>>,
+  bridge: Option<Res<crate::server::renderer::system_ui::plugins::sensor_fusion::SensorFusionZenohBridge>>,
 ) {
+  use crate::server::renderer::system_ui::plugins::sensor_fusion;
   for evt in plugin_events.read() {
     if evt.plugin_id != sensor_fusion::SENSOR_FUSION_PLUGIN_ID {
       continue;

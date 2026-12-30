@@ -94,11 +94,18 @@ class _MyAppState extends ConsumerState<MyApp> {
     final scheme = matchesPresetPolarity
         ? baseScheme.copyWith(surface: Color(preset.surfaceArgb))
         : baseScheme;
+    final bgColor = matchesPresetPolarity ? Color(preset.backgroundArgb) : scheme.surface;
     return ThemeData(
       brightness: brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor:
           matchesPresetPolarity ? Color(preset.backgroundArgb) : null,
+      appBarTheme: AppBarTheme(
+        backgroundColor: bgColor,
+        foregroundColor: scheme.onSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
       useMaterial3: true,
     );
   }

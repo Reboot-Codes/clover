@@ -1,0 +1,16 @@
+[package]
+name = "clover-lsp"
+version = "0.1.0"
+edition = "2021"
+description = "Language Server Protocol (LSP) server for Clover *.clover.json manifests and gesture packs"
+
+[[bin]]
+name = "clover-lsp"
+path = "src/main.rs"
+
+[dependencies]
+carbon-composition = { workspace = true, features = ["core"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = "1.0"
+serde_json_lenient = { workspace = true }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread"] }

@@ -2,6 +2,26 @@
   "name": "Default Gesture Pack",
   "description": "Default/fallback gesture pack.",
   "gestures": {
+    "@base.neutral": {
+      "name": "Neutral",
+      "configs": {
+        "*": {
+          "targets": {
+            "torso.head.face.eyes.*": {
+              "@animation": {
+                "type": "once",
+                "curve": "ease_in_out",
+                "duration": 300.0,
+                "keyframes": [
+                  { "x": -0.1 },
+                  { "x": 0.1 },
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "@base.happy": {
       "name": "Happy",
       "configs": {

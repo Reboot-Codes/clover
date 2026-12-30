@@ -1,0 +1,68 @@
+{
+  "name": "clover-manifest-lsp",
+  "displayName": "Clover Manifest LSP",
+  "description": "Autocomplete, diagnostics, hover, and Go-to-Definition for *.clover.json manifests",
+  "version": "0.1.0",
+  "publisher": "reboot-codes",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Languages",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:json",
+    "onLanguage:jsonc",
+    "workspaceContains:**/*.clover.json"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Clover LSP",
+      "properties": {
+        "cloverLsp.serverPath": {
+          "type": "string",
+          "default": "clover-lsp",
+          "description": "Path to the clover-lsp binary"
+        },
+        "cloverLsp.rootManifest": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to root manifest.clover.json"
+        },
+        "cloverLsp.reposDir": {
+          "type": "string",
+          "default": "/opt/clover/repos",
+          "description": "Directory containing Clover @repo repositories"
+        },
+        "cloverLsp.hubEndpoint": {
+          "type": "string",
+          "default": "",
+          "description": "Optional CloverHub Zenoh endpoint (e.g. tcp/127.0.0.1:7447) for live component discovery"
+        },
+        "cloverLsp.docsBaseUrl": {
+          "type": "string",
+          "default": "https://clover.recorp.cc/rust",
+          "description": "Base URL for published Clover Rustdocs"
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.32.0",
+    "ovsx": "^0.10.2",
+    "typescript": "^5.4.0"
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "package": "vsce package --no-dependencies",
+    "publish:vscode": "vsce publish --no-dependencies",
+    "publish:ovsx": "ovsx publish"
+  }
+}

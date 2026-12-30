@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,6 +24,8 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
   bool _programmaticScroll = false;
   int _lastLogCount = 0;
   bool _restoredSavedLayout = false;
+  List<Map<String, dynamic>> _fusionDomains = const [];
+  bool _loadingDomains = false;
 
   void _tryRestoreLayout(List<Map<String, dynamic>>? saved) {
     if (_restoredSavedLayout || saved == null || saved.isEmpty) return;
@@ -81,12 +85,101 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
           minH: 3,
         ),
         LayoutItem(id: 'logs', x: 5, y: 4, w: 7, h: 4, minW: 4, minH: 3),
+        LayoutItem(
+          id: 'fusion_domains',
+          x: 0,
+          y: 8,
+          w: 6,
+          h: 3,
+          minW: 3,
+          minH: 2,
+        ),
       ],
     );
     _dashboardController.isEditing.value = ref.read(dashboardEditModeProvider);
     _tryRestoreLayout(
       ref.read(spannerSettingsProvider).value?.overviewDashboardLayout,
     );
+    _loadFusionDomains();
+  }
+
+  Future<void> _loadFusionDomains() async {
+    if (_loadingDomains) return;
+    setState(() => _loadingDomains = true);
+    try {
+      final list = await frbListSensorFusionResponses();
+      final domains = <Map<String, dynamic>>[];
+      for (final entry in list) {
+        if (!entry.id.startsWith('domain:')) continue;
+        try {
+          final parsed = jsonDecode(entry.jsonValue);
+          if (parsed is Map<String, dynamic>) {
+            domains.add({
+              '_entryId': entry.id,
+              'enabled': true,
+              ...parsed,
+            });
+          }
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _fusionDomains = domains;
+        _loadingDomains = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingDomains = false);
+    }
+  }
+
+  Future<void> _toggleFusionDomain(
+    Map<String, dynamic> domain,
+    bool enabled,
+    CloverSessionState session,
+  ) async {
+    final entryId = domain['_entryId']?.toString();
+    if (entryId == null) return;
+    final updated = Map<String, dynamic>.from(domain)
+      ..remove('_entryId')
+      ..['enabled'] = enabled;
+
+    setState(() {
+      _fusionDomains = _fusionDomains
+          .map(
+            (d) => d['_entryId'] == entryId ? {'_entryId': entryId, ...updated} : d,
+          )
+          .toList();
+    });
+
+    try {
+      await frbUpsertSensorFusionResponse(
+        id: entryId,
+        jsonValue: jsonEncode(updated),
+      );
+      if (!enabled) {
+        final gestures = updated['gestures'];
+        if (gestures is List) {
+          for (final g in gestures) {
+            final gid = (g is Map ? g['gestureId'] : null)?.toString();
+            final activeNames = {
+              ...?session.activeGestures?.foreground,
+              ...?session.activeGestures?.background,
+            };
+            if (gid != null && gid.isNotEmpty && activeNames.contains(gid)) {
+              await ref.read(cloverSessionProvider.notifier).sendGestureUpdate(
+                    GestureUpdateCommand.end(name: gid),
+                  );
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update domain: $e')),
+      );
+    }
   }
 
   void _scrollLogsToBottom() {
@@ -462,6 +555,67 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
     return '$hh:$mm:$ss.$ms';
   }
 
+  Widget _buildFusionDomainsCard(CloverSessionState session) {
+    final theme = Theme.of(context);
+    return _cardShell(
+      title: 'Fusion Domains',
+      icon: Icons.hub_outlined,
+      actions: [
+        IconButton(
+          tooltip: 'Refresh Domains',
+          onPressed: _loadingDomains ? null : _loadFusionDomains,
+          icon: _loadingDomains
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh, size: 18),
+        ),
+        IconButton(
+          tooltip: 'Configure SensorFusion',
+          onPressed: () => context.push('/wizard/sensor-fusion'),
+          icon: const Icon(Icons.tune, size: 18),
+        ),
+      ],
+      child: _fusionDomains.isEmpty
+          ? Center(
+              child: Text(
+                _loadingDomains
+                    ? 'Loading Fusion Domains...'
+                    : 'No SensorFusion domains configured.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : ListView.separated(
+              itemCount: _fusionDomains.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, idx) {
+                final d = _fusionDomains[idx];
+                final name = d['name']?.toString() ?? d['id']?.toString() ?? 'Domain';
+                final enabled = d['enabled'] != false;
+                final gestures = d['gestures'] is List ? (d['gestures'] as List).length : 0;
+                return SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(name),
+                  subtitle: Text(
+                    enabled
+                        ? '$gestures gesture${gestures == 1 ? '' : 's'} active'
+                        : 'Disabled',
+                  ),
+                  value: enabled,
+                  onChanged: session.connected
+                      ? (val) => _toggleFusionDomain(d, val, session)
+                      : null,
+                );
+              },
+            ),
+    );
+  }
+
   Widget _buildLogsCard(CloverSessionState session) {
     final chronologicalLogs = session.logs.reversed.toList();
     if (_autoScrollLogs &&
@@ -617,6 +771,8 @@ class _ConfiguratorOverviewState extends ConsumerState<ConfiguratorOverview> {
                   return _buildGestureStackCard(liveSession);
                 case 'logs':
                   return _buildLogsCard(liveSession);
+                case 'fusion_domains':
+                  return _buildFusionDomainsCard(liveSession);
                 default:
                   return const SizedBox.shrink();
               }

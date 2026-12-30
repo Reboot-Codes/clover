@@ -10,6 +10,10 @@ let
     inherit (libraries) carbon-steel;
   };
 
+  clover-lsp = import ./clover-lsp.nix {
+    inherit craneCtx repoRoot;
+  };
+
   linuxApps = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
     let
       hub = import ./clover-hub.nix {
@@ -25,6 +29,6 @@ let
   );
 in
 {
-  inherit spanner;
+  inherit spanner clover-lsp;
 }
 // linuxApps

@@ -34,6 +34,8 @@ class SpannerAppBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final desktop = isSpannerDesktop();
     return AppBar(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Colors.transparent,
       toolbarHeight: desktop ? 40.0 : kToolbarHeight,
       automaticallyImplyLeading: automaticallyImplyLeading,
       leading: leading,

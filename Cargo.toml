@@ -8,6 +8,7 @@ members = [
   "clover-hub-macros",
   "toolbox/carbon-composition",
   "toolbox/carbon-steel",
+  "toolbox/clover-lsp",
   "toolbox/polaris",
   "core/libs/tesseract",
   "core/libs/carbon-fiber",

@@ -11,7 +11,13 @@ use crate::server::{
   modman::{
     components::audio::models::{AudioOutputComponent, ConnectionType},
     gestures::{
-      command_generator::{evaluate_channel, find_gesture_in_manifests, wildcard_match},
+      command_generator::{
+        evaluate_channel,
+        find_gesture_in_manifests,
+        merge_component_filters,
+        parse_area_selector,
+        wildcard_match,
+      },
       tracks::GesturePlayhead,
     },
     models::components::CloverComponentMeta,
@@ -53,7 +59,16 @@ pub fn evaluate_speaker(
       for (_archetype_pattern, archetype_target) in archetypes {
         if let OptionalStrTHashMap::Some(ref targets) = archetype_target.targets {
           for (area_pattern, area_target) in targets {
-            if wildcard_match(area_pattern, &meta.location) {
+            let (loc_pattern, inline_types) = parse_area_selector(area_pattern);
+            if wildcard_match(loc_pattern, &meta.location) {
+              let filters = merge_component_filters(&inline_types, &area_target.filter);
+              if !filters.is_empty()
+                && !filters
+                  .iter()
+                  .any(|f| matches!(f.as_str(), "speaker" | "audio" | "audio_output"))
+              {
+                continue;
+              }
               if let Optional::Some(ref anim) = area_target.animation {
                 let elapsed = playhead.elapsed.as_secs_f64();
                 let (freq, c_f) = evaluate_channel(anim, elapsed, "frequency", 0.0);

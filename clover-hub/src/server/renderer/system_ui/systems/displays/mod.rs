@@ -308,15 +308,27 @@ pub fn display_registrar(
                   id: display_id.clone(),
                 },
                 Composition::new(internal),
-                ContentViewport::compute(width as u32, height as u32, internal),
+                ContentViewport::compute_with_ppi(
+                  width as u32,
+                  height as u32,
+                  internal,
+                  crate::server::renderer::system_ui::view_manager::models::compute_display_ppi(
+                    width as u32,
+                    height as u32,
+                    &physical_display_component.size,
+                  ),
+                ),
               ));
+              #[cfg(feature = "sensor_fusion")]
               if !internal {
-                cam_entity.insert(sensor_fusion::SensorFusionExternalCamera {
-                  display_id: display_id.clone(),
-                  layer: layer_idx,
-                  width: width as u16,
-                  height: height as u16,
-                });
+                cam_entity.insert(
+                  crate::server::renderer::system_ui::plugins::sensor_fusion::SensorFusionExternalCamera {
+                    display_id: display_id.clone(),
+                    layer: layer_idx,
+                    width: width as u16,
+                    height: height as u16,
+                  },
+                );
               }
 
               let target_fps = physical_display_component.target_fps.unwrap_or(24).max(24);

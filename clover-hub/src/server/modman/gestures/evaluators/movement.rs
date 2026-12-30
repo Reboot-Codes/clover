@@ -14,7 +14,13 @@ use crate::server::{
   modman::{
     components::movement::models::{DegreesOfFreedom, MovementComponent},
     gestures::{
-      command_generator::{evaluate_channel, find_gesture_in_manifests, wildcard_match},
+      command_generator::{
+        evaluate_channel,
+        find_gesture_in_manifests,
+        merge_component_filters,
+        parse_area_selector,
+        wildcard_match,
+      },
       tracks::GesturePlayhead,
     },
     models::components::CloverComponentMeta,
@@ -62,7 +68,17 @@ pub fn evaluate_movement(
       for (_archetype_pattern, archetype_target) in archetypes {
         if let OptionalStrTHashMap::Some(ref targets) = archetype_target.targets {
           for (area_pattern, area_target) in targets {
-            if wildcard_match(area_pattern, &meta.location) {
+            let (loc_pattern, inline_types) = parse_area_selector(area_pattern);
+            if wildcard_match(loc_pattern, &meta.location) {
+              let filters = merge_component_filters(&inline_types, &area_target.filter);
+              let dof_tag = format!("{dof_count}dof");
+              if !filters.is_empty()
+                && !filters
+                  .iter()
+                  .any(|f| f == "movement" || f == &dof_tag)
+              {
+                continue;
+              }
               if let Optional::Some(ref anim) = area_target.animation {
                 let elapsed = playhead.elapsed.as_secs_f64();
                 let blend_intensity = playhead.intensity.clamp(0.0, 1.0);

@@ -98,7 +98,9 @@ pub use carbon_composition::{
 #[cfg(feature = "core")]
 pub use carbon_composition::{
   RawAnimationSpec,
+  RawArchetypeSpec,
   RawArchetypeTargetSpec,
+  RawAreaFilterSpec,
   RawAreaTargetSpec,
   RawDynamicGestureSpec,
   RawGesturePackSpec,
@@ -128,6 +130,20 @@ pub struct DirectorySpec {
   #[cfg(feature = "core")]
   #[serde(default)]
   pub gesture_packs: OptionalStrTHashMap<GesturePackSpec>,
+  #[cfg(feature = "core")]
+  #[serde(default)]
+  pub archetypes: OptionalStrTHashMap<ArchetypeSpec>,
+}
+
+#[cfg(feature = "core")]
+#[derive(Default, Debug, Clone, Serialize, Deserialize, ManifestCompile)]
+pub struct ArchetypeSpec {
+  #[serde(default)]
+  pub name: OptionalString,
+  #[serde(default)]
+  pub extends: OptionalString,
+  #[serde(default)]
+  pub areas: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ManifestCompile)]
@@ -200,10 +216,30 @@ pub struct ArchetypeTargetSpec {
 }
 
 #[cfg(feature = "core")]
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+pub struct AreaFilterSpec {
+  #[serde(default)]
+  pub types: Vec<String>,
+}
+
+#[cfg(feature = "core")]
+impl ManifestCompilationFrom<RawAreaFilterSpec> for AreaFilterSpec {
+  async fn compile(
+    spec: RawAreaFilterSpec,
+    _resolution_ctx: ResolutionCtx,
+    _repo_dir_path: OsPath,
+  ) -> Result<Self, SimpleError> {
+    Ok(Self { types: spec.types })
+  }
+}
+
+#[cfg(feature = "core")]
 #[derive(Default, Debug, Clone, Serialize, Deserialize, ManifestCompile)]
 pub struct AreaTargetSpec {
   #[serde(rename = "@animation", default)]
   pub animation: Optional<AnimationSpec>,
+  #[serde(rename = "@filter", default)]
+  pub filter: Optional<AreaFilterSpec>,
 }
 
 #[cfg(feature = "core")]

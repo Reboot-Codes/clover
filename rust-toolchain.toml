@@ -26,6 +26,8 @@ targets = [
 
   # WebAssembly
   "wasm32-unknown-unknown",
+  "wasm32-wasip1",
+  "wasm32-wasip2",
 
   # Pi Pico 1
   "thumbv6m-none-eabi",
